@@ -1,0 +1,593 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MAGI // 審議</title>
+<style>
+  :root {
+    --org: #ff8a1c;
+    --org-dim: #7a3c06;
+    --org-deep: #2a1302;
+    --grn: #39f0a0;
+    --amb: #ffd23a;
+    --red: #ff2d2d;
+    --cyn: #59d6ff;
+    --ink: #0a0400;
+  }
+  html, body { margin: 0; height: 100%; background: #000; overflow: hidden; }
+  body { display: flex; align-items: center; justify-content: center; }
+  svg#stage { width: 100vw; height: 100vh; display: block; }
+  .serif { font-family: "Times New Roman", "Noto Serif CJK JP", "Noto Serif JP", "Yu Mincho",
+           "Hiragino Mincho ProN", "MS PMincho", serif; font-weight: 900; }
+  .mono  { font-family: "Courier New", "DejaVu Sans Mono", "Consolas", monospace; font-weight: 700; }
+  text { fill: var(--org); }
+
+  /* units */
+  .unit .body  { fill: var(--org-deep); stroke: var(--org); stroke-width: 4; transition: fill .25s; }
+  .unit .frame { fill: none; stroke: var(--org-dim); stroke-width: 2; }
+  .unit text   { transition: fill .25s; }
+  .unit .scan  { display: none; fill: url(#scanGrad); }
+  .unit.running .body  { fill: var(--org); animation: breathe 1.3s ease-in-out infinite; }
+  .unit.running .scan  { display: inline; }
+  .unit.running text, .unit.success text, .unit.v-approve text,
+  .unit.v-conditional text, .unit.v-reject text, .unit.retrying text,
+  .unit.rotating text { fill: var(--ink); }
+  .unit.success .body  { fill: var(--org); }
+  .unit.retrying .body, .unit.rotating .body { fill: var(--amb); animation: blink .35s steps(2) infinite; }
+  .unit.timeout .body, .unit.failed .body { fill: url(#hazard); stroke: var(--red); }
+  .unit.timeout text, .unit.failed text { fill: var(--red); }
+  .unit.v-approve .body     { fill: var(--grn); stroke: var(--grn); animation: none; }
+  .unit.v-conditional .body { fill: var(--amb); stroke: var(--amb); animation: none; }
+  .unit.v-reject .body      { fill: var(--red); stroke: var(--red); animation: none; }
+  .unit.has-verdict { cursor: pointer; }
+  .unit.has-verdict:hover .frame { stroke: #fff; }
+
+  @keyframes breathe { 0%,100% { fill-opacity: .35; } 50% { fill-opacity: .85; } }
+  @keyframes blink   { 0% { fill-opacity: 1; } 100% { fill-opacity: .3; } }
+  @keyframes flash   { 0%,100% { opacity: 1; } 50% { opacity: .15; } }
+  .flash { animation: flash .9s steps(2) infinite; }
+
+  /* links */
+  .link .chan  { fill: #050200; stroke: var(--org); stroke-width: 3; transition: stroke .3s; }
+  .link .core  { stroke: var(--org-dim); stroke-width: 6; stroke-dasharray: 2 10; }
+  .link.concur  .chan { stroke: var(--grn); } .link.concur  .core { stroke: var(--grn); stroke-dasharray: none; }
+  .link.partial .chan { stroke: var(--amb); } .link.partial .core { stroke: var(--amb); stroke-dasharray: 18 8; }
+  .link.dissent .chan { stroke: var(--red); } .link.dissent .core { stroke: var(--red); stroke-dasharray: 6 6; animation: flash .5s steps(2) infinite; }
+  .link.severed .chan { stroke: #555; }       .link.severed .core { stroke: #333; }
+  .link .label { font-size: 17px; }
+  .link.concur .label { fill: var(--grn); } .link.partial .label { fill: var(--amb); }
+  .link.dissent .label { fill: var(--red); } .link.severed .label { fill: #777; }
+  .pulse { fill: var(--org); }
+
+  /* panels */
+  .panel { fill: #000; stroke: var(--org); stroke-width: 3; }
+  .panel-thin { fill: none; stroke: var(--org-dim); stroke-width: 1.5; }
+  #resultBox.approve .panel { stroke: var(--grn); fill: var(--grn); }
+  #resultBox.conditional .panel { stroke: var(--amb); fill: var(--amb); }
+  #resultBox.reject .panel { stroke: var(--red); fill: var(--red); }
+  #resultBox.approve text, #resultBox.conditional text, #resultBox.reject text { fill: var(--ink); }
+
+  /* banner */
+  #banner { opacity: 0; transition: opacity .6s; pointer-events: none; }
+  #banner.show { opacity: 1; pointer-events: auto; cursor: pointer; }
+  #banner .band { fill: #000; fill-opacity: .88; }
+  #banner.approve text { fill: var(--grn); } #banner.approve .edge { fill: var(--grn); }
+  #banner.conditional text { fill: var(--amb); } #banner.conditional .edge { fill: var(--amb); }
+  #banner.reject text { fill: var(--red); } #banner.reject .edge { fill: var(--red); }
+
+  .log-line { font-size: 15px; }
+  .log-line.warn { fill: var(--amb); } .log-line.bad { fill: var(--red); } .log-line.good { fill: var(--grn); }
+  .scanlines { pointer-events: none; position: fixed; inset: 0;
+    background: repeating-linear-gradient(to bottom, rgba(255,140,30,.035) 0 1px, transparent 1px 3px); }
+
+  /* detail drawer (HTML so long text wraps) */
+  #detail { position: fixed; right: 2vw; top: 8vh; width: min(520px, 42vw); max-height: 80vh; overflow: auto;
+    background: rgba(0,0,0,.94); border: 2px solid var(--org); color: var(--org); padding: 18px 22px;
+    font: 15px/1.45 "Courier New", monospace; display: none; box-shadow: 0 0 40px rgba(255,138,28,.25); }
+  #detail.show { display: block; }
+  #detail h2 { font: 900 28px "Times New Roman", serif; margin: 0 0 4px; letter-spacing: .04em; }
+  #detail .v { font-weight: 700; margin-bottom: 10px; }
+  #detail .v.approve { color: var(--grn); } #detail .v.conditional { color: var(--amb); } #detail .v.reject { color: var(--red); }
+  #detail ul { padding-left: 18px; margin: 8px 0 0; }
+  #detail li.critical { color: var(--red); } #detail li.warning { color: var(--amb); } #detail li.info { color: var(--cyn); }
+  #detail .close { position: absolute; right: 12px; top: 8px; cursor: pointer; font-size: 20px; }
+</style>
+</head>
+<body>
+<svg id="stage" viewBox="0 0 1600 900" preserveAspectRatio="xMidYMid meet" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <pattern id="hex" width="42" height="72.75" patternUnits="userSpaceOnUse" patternTransform="scale(.9)">
+      <path d="M21 0 L42 12.12 L42 36.37 L21 48.5 L0 36.37 L0 12.12 Z M21 48.5 L21 72.75"
+            fill="none" stroke="#1f0e02" stroke-width="1.4"/>
+    </pattern>
+    <pattern id="hazard" width="22" height="22" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
+      <rect width="22" height="22" fill="#140000"/><rect width="9" height="22" fill="#3a0000"/>
+    </pattern>
+    <linearGradient id="scanGrad" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#fff" stop-opacity="0"/>
+      <stop offset=".85" stop-color="#fff" stop-opacity=".35"/>
+      <stop offset="1" stop-color="#fff" stop-opacity=".8"/>
+    </linearGradient>
+  </defs>
+  <rect width="1600" height="900" fill="#000"/>
+  <rect width="1600" height="900" fill="url(#hex)"/>
+  <g id="chrome"></g>
+  <g id="links"></g>
+  <g id="units"></g>
+  <g id="hud"></g>
+  <g id="log"></g>
+  <g id="banner"></g>
+</svg>
+<div class="scanlines"></div>
+<div id="detail"><span class="close" title="close">✕</span><div id="detailBody"></div></div>
+
+<script>
+"use strict";
+// Replaced by the event log in magi-console.html; null means "live from the server".
+const REPLAY = /*__MAGI_REPLAY__*/null;
+
+const NS = "http://www.w3.org/2000/svg";
+function el(tag, attrs, parent) {
+  const n = document.createElementNS(NS, tag);
+  for (const k in attrs || {}) n.setAttribute(k, attrs[k]);
+  if (parent) parent.appendChild(n);
+  return n;
+}
+function txt(parent, x, y, s, cls, size, opts) {
+  opts = opts || {};
+  const t = el("text", { x, y, class: cls || "", "font-size": size || 16,
+    "text-anchor": opts.anchor || "start" }, parent);
+  if (opts.len) { t.setAttribute("textLength", opts.len); t.setAttribute("lengthAdjust", "spacingAndGlyphs"); }
+  t.textContent = s;
+  return t;
+}
+const pts = a => a.map(p => p.join(",")).join(" ");
+const $ = id => document.getElementById(id);
+
+// ---------------------------------------------------------------- geometry
+const UNITS = {
+  balthasar: { label: "BALTHASAR", num: 2, box: [600, 150, 1000, 400],
+               poly: [[600,150],[1000,150],[1000,350],[950,400],[650,400],[600,350]] },
+  caspar:    { label: "CASPER", num: 3, box: [330, 470, 740, 760], timerInset: 64,
+               poly: [[330,470],[690,470],[740,520],[740,760],[330,760]] },
+  melchior:  { label: "MELCHIOR", num: 1, box: [860, 470, 1270, 760], nameInset: 60,
+               poly: [[910,470],[1270,470],[1270,760],[860,760],[860,520]] },
+};
+const ROLES = {
+  general: { melchior: "SCIENTIST · 科学者", balthasar: "GUARDIAN · 母", caspar: "HUMAN · 女" },
+  other:   { melchior: "SCIENTIST · 科学者", balthasar: "PRAGMATIST · 実務", caspar: "CRITIC · 批判" },
+};
+const LINKS = [
+  { id: "bc", a: "balthasar", b: "caspar",   p: [625, 375], q: [715, 495], lab: [598, 452], anchor: "end" },
+  { id: "bm", a: "balthasar", b: "melchior", p: [975, 375], q: [885, 495], lab: [1002, 452], anchor: "start" },
+  { id: "cm", a: "caspar",    b: "melchior", p: [740, 640], q: [860, 640], lab: [800, 692], anchor: "middle" },
+];
+const STATE_TEXT = {
+  pending:  ["待機",   "STANDBY"],
+  running:  ["審議中", "DELIBERATING"],
+  retrying: ["再試行", "RETRY"],
+  rotating: ["交代",   "MODEL ROTATION"],
+  success:  ["回答",   "ANSWER RECEIVED"],
+  timeout:  ["応答無", "NO RESPONSE"],
+  failed:   ["障害",   "FAULT"],
+  approve:     ["承認",   "APPROVE"],
+  conditional: ["条件付", "CONDITIONAL"],
+  reject:      ["否定",   "REJECT"],
+};
+const RESULT_TEXT = {
+  approve:     ["承認",       "APPROVED"],
+  conditional: ["条件付承認", "APPROVED WITH CONDITIONS"],
+  reject:      ["否決",       "REJECTED"],
+};
+
+// ---------------------------------------------------------------- model
+const S = {
+  meta: {}, mode: "", agents: ["caspar", "melchior", "balthasar"],
+  state: {}, start: {}, end: {}, verdict: {}, consensus: null,
+  clockOffset: null, nowT: 0, replay: Array.isArray(REPLAY), ended: false, log: [],
+};
+for (const a of Object.keys(UNITS)) S.state[a] = "pending";
+
+function eventNow() {
+  if (S.replay || S.ended) return S.nowT;
+  if (S.clockOffset === null) return 0;
+  return performance.now() / 1000 - S.clockOffset;
+}
+const tag = a => `${UNITS[a] ? UNITS[a].label : a.toUpperCase()}·${UNITS[a] ? UNITS[a].num : "?"}`;
+const fmtT = t => "T+" + t.toFixed(1).padStart(6, "0");
+const side = v => v === "reject" ? "no" : "yes";
+
+// ---------------------------------------------------------------- static chrome
+const chrome = $("chrome");
+function frame(x, y, w, h, parent, cls) {
+  const c = 14;
+  return el("polygon", { class: cls || "panel",
+    points: pts([[x+c,y],[x+w,y],[x+w,y+h-c],[x+w-c,y+h],[x,y+h],[x,y+c]]) }, parent);
+}
+// appeal (提訴) and resolution (決議) headers
+frame(40, 36, 250, 92, chrome);
+txt(chrome, 165, 110, "提訴", "serif", 72, { anchor: "middle", len: 170 });
+frame(1310, 36, 250, 92, chrome);
+txt(chrome, 1435, 110, "決議", "serif", 72, { anchor: "middle", len: 170 });
+// title strip
+el("line", { x1: 320, y1: 82, x2: 1280, y2: 82, stroke: "#7a3c06", "stroke-width": 2 }, chrome);
+txt(chrome, 800, 66, "MAGI SYSTEM  —  DELIBERATION MONITOR", "serif", 30, { anchor: "middle", len: 640 });
+const modeTag = txt(chrome, 800, 112, "", "mono", 17, { anchor: "middle" });
+const liveTag = txt(chrome, 1280, 112, "● LINK", "mono", 17, { anchor: "end" });
+// center seal
+txt(chrome, 800, 462, "MAGI", "serif", 54, { anchor: "middle", len: 140 });
+
+// readout (left column)
+const hud = $("hud");
+const readout = {};
+["CODE", "FILE", "EXTENTION", "EX_MODE", "PRIORITY", "MODE", "MODEL"].forEach((k, i) => {
+  txt(hud, 44, 180 + i * 30, k, "mono", 19);
+  txt(hud, 168, 180 + i * 30, ":", "mono", 19);
+  readout[k] = txt(hud, 184, 180 + i * 30, "----", "mono", 19);
+});
+frame(40, 400, 250, 330, hud, "panel-thin");
+txt(hud, 56, 428, "VOTE  投票", "serif", 22);
+const voteRows = {};
+["melchior", "balthasar", "caspar"].forEach((a, i) => {
+  const y = 470 + i * 52;
+  txt(hud, 56, y, tag(a), "serif", 22, { len: 150 });
+  const chip = el("rect", { x: 216, y: y - 22, width: 60, height: 30, fill: "none",
+                            stroke: "#7a3c06", "stroke-width": 2 }, hud);
+  const word = txt(hud, 246, y, "--", "serif", 20, { anchor: "middle" });
+  voteRows[a] = { chip, word };
+});
+const tally = txt(hud, 56, 650, "", "mono", 18);
+const tallyBar = el("g", {}, hud);
+
+// resolution box (right column)
+const resultBox = el("g", { id: "resultBox" }, hud);
+frame(1310, 150, 250, 130, resultBox);
+const resultKanji = txt(resultBox, 1435, 232, "----", "serif", 64, { anchor: "middle" });
+const resultEn = txt(resultBox, 1435, 266, "", "mono", 15, { anchor: "middle" });
+const consensusLabel = txt(hud, 1435, 316, "", "serif", 22, { anchor: "middle" });
+const confLabel = txt(hud, 1435, 348, "", "mono", 17, { anchor: "middle" });
+frame(1310, 400, 250, 330, hud, "panel-thin");
+txt(hud, 1326, 428, "FINDINGS  所見", "serif", 22);
+const findingRows = el("g", {}, hud);
+
+// ---------------------------------------------------------------- links
+const linkLayer = $("links");
+for (const L of LINKS) {
+  const g = el("g", { class: "link" }, linkLayer);
+  const [px, py] = L.p, [qx, qy] = L.q;
+  const len = Math.hypot(qx - px, qy - py), nx = -(qy - py) / len * 17, ny = (qx - px) / len * 17;
+  el("polygon", { class: "chan", points: pts([[px+nx,py+ny],[qx+nx,qy+ny],[qx-nx,qy-ny],[px-nx,py-ny]]) }, g);
+  el("line", { class: "core", x1: px, y1: py, x2: qx, y2: qy }, g);
+  L.pulses = el("g", {}, g);
+  L.label = txt(g, L.lab[0], L.lab[1], "", "serif link-label label", 17, { anchor: L.anchor });
+  L.g = g; L.len = len; L.particles = [];
+}
+
+// ---------------------------------------------------------------- units
+const unitLayer = $("units");
+for (const [name, U] of Object.entries(UNITS)) {
+  const g = el("g", { class: "unit", "data-agent": name }, unitLayer);
+  const [x0, y0, x1, y1] = U.box, cx = (x0 + x1) / 2;
+  const clipId = "clip-" + name;
+  const cp = el("clipPath", { id: clipId }, g);
+  el("polygon", { points: pts(U.poly) }, cp);
+  // outer frame, offset outwards a little (the double border of the screen)
+  const outer = U.poly.map(([x, y]) => [x + (x <= cx ? -8 : 8), y + (y <= (y0 + y1) / 2 ? -8 : 8)]);
+  el("polygon", { class: "frame", points: pts(outer) }, g);
+  el("polygon", { class: "body", points: pts(U.poly) }, g);
+  const scan = el("rect", { class: "scan", x: x0, y: y0, width: x1 - x0, height: 46,
+                            "clip-path": `url(#${clipId})` }, g);
+  el("animate", { attributeName: "y", from: y0 - 46, to: y1, dur: "1.4s", repeatCount: "indefinite" }, scan);
+  const ni = U.nameInset || 20;
+  U.name = txt(g, x0 + ni, y0 + 38, `${U.label}·${U.num}`, "serif", 34, { len: U.label.length * 20 + 34 });
+  U.role = txt(g, x0 + ni + 2, y0 + 62, "", "mono", 15);
+  const mid = (y0 + y1) / 2 + (y1 - y0 < 280 ? 6 : 30);
+  U.big = txt(g, cx, mid + 10, "待機", "serif", 82, { anchor: "middle" });
+  U.en = txt(g, cx, mid + 44, "STANDBY", "mono", 18, { anchor: "middle" });
+  U.timer = txt(g, x1 - (U.timerInset || 22), y0 + 38, "", "mono", 18, { anchor: "end" });
+  U.conf = el("g", {}, g);
+  U.g = g;
+  g.addEventListener("click", () => showDetail(name));
+}
+
+// ---------------------------------------------------------------- log
+const logLayer = $("log");
+frame(40, 785, 1520, 100, logLayer, "panel-thin");
+const logLines = [];
+for (let i = 0; i < 4; i++) logLines.push(txt(logLayer, 58, 812 + i * 22, "", "mono log-line", 15));
+function log(text, level) {
+  S.log.push({ text: `${fmtT(S.nowT)}  ${text}`, level: level || "" });
+  const tail = S.log.slice(-logLines.length);
+  logLines.forEach((t, i) => {
+    const e = tail[i];
+    t.textContent = e ? e.text : "";
+    t.setAttribute("class", "mono log-line " + (e ? e.level : ""));
+  });
+}
+
+// ---------------------------------------------------------------- banner
+const banner = $("banner");
+el("rect", { class: "band", x: 0, y: 330, width: 1600, height: 240 }, banner);
+el("rect", { class: "edge", x: 0, y: 330, width: 1600, height: 8 }, banner);
+el("rect", { class: "edge", x: 0, y: 562, width: 1600, height: 8 }, banner);
+const bannerKanji = txt(banner, 800, 495, "", "serif", 170, { anchor: "middle" });
+const bannerEn = txt(banner, 800, 545, "", "mono", 26, { anchor: "middle" });
+const bannerTop = txt(banner, 800, 370, "決議  RESOLUTION", "serif", 26, { anchor: "middle" });
+banner.addEventListener("click", () => banner.classList.remove("show"));
+
+// ---------------------------------------------------------------- rendering
+function unitKey(a) {
+  if (S.verdict[a] && ["approve", "conditional", "reject"].includes(S.verdict[a].verdict))
+    return S.verdict[a].verdict;
+  return S.state[a];
+}
+function renderUnit(a) {
+  const U = UNITS[a]; if (!U) return;
+  const key = unitKey(a), v = S.verdict[a];
+  const cls = ["unit", S.state[a]];
+  if (v) cls.push("v-" + v.verdict, "has-verdict");
+  U.g.setAttribute("class", cls.join(" "));
+  const [kanji, en] = STATE_TEXT[key] || [key, key.toUpperCase()];
+  U.big.textContent = kanji;
+  U.big.setAttribute("font-size", kanji.length > 2 ? 70 : 82);
+  U.en.textContent = en;
+  U.role.textContent = (ROLES[S.mode === "general" ? "general" : "other"])[a] || "";
+  // confidence bar + finding pips once a verdict is in
+  U.conf.replaceChildren();
+  if (v) {
+    const [x0, y0, x1, y1] = U.box, w = x1 - x0 - 160, y = y1 - (a === "balthasar" ? 34 : 30);
+    const bx = x0 + 70;
+    el("rect", { x: bx, y, width: w, height: 12, fill: "none", stroke: "#0a0400", "stroke-width": 2 }, U.conf);
+    el("rect", { x: bx, y, width: w * v.confidence, height: 12, fill: "#0a0400" }, U.conf);
+    txt(U.conf, bx + w + 8, y + 11, Math.round(v.confidence * 100) + "%", "mono", 15);
+    let px = x1 - (U.timerInset || 22) - 10;
+    for (const [sev, color] of [["info", "#003a52"], ["warning", "#5a3d00"], ["critical", "#7a0000"]]) {
+      for (let i = 0; i < Math.min(v.severities[sev] || 0, 10); i++) {
+        el("rect", { x: px, y: y0 + 52, width: 10, height: 10, fill: color }, U.conf);
+        px -= 14;
+      }
+    }
+  }
+}
+function linkState(L) {
+  const A = L.a, B = L.b, va = S.verdict[A], vb = S.verdict[B];
+  const dead = s => s === "failed" || s === "timeout";
+  if (dead(S.state[A]) || dead(S.state[B])) return ["severed", "断線  SEVERED"];
+  if (va && vb) {
+    if (va.verdict === vb.verdict) return ["concur", "同調  CONCUR"];
+    if (side(va.verdict) === side(vb.verdict)) return ["partial", "部分同調  PARTIAL"];
+    return ["dissent", "相違  DISSENT"];
+  }
+  if ([A, B].some(x => ["running", "retrying", "rotating"].includes(S.state[x])))
+    return ["isolated", "隔離  ISOLATED"];
+  if ([A, B].every(x => S.state[x] === "success")) return ["isolated", "集計待  AWAIT TALLY"];
+  return ["idle", "待機  IDLE"];
+}
+function renderLinks() {
+  for (const L of LINKS) {
+    const [k, label] = linkState(L);
+    L.g.setAttribute("class", "link " + k);
+    L.state = k;
+    L.label.textContent = label;
+  }
+}
+function renderHud() {
+  const m = S.meta;
+  readout.CODE.textContent = m.code || "----";
+  readout.FILE.textContent = "MAGI_SYS";
+  readout.EXTENTION.textContent = m.input_chars != null ? String(m.input_chars) : "----";
+  readout.EX_MODE.textContent = m.web ? "ON" : "OFF";
+  readout.PRIORITY.textContent = m.require === "unanimous" ? "AAA" : "AA";
+  readout.MODE.textContent = (m.mode || "----").toUpperCase();
+  readout.MODEL.textContent = (m.model || "----").toUpperCase().slice(0, 14);
+  modeTag.textContent = m.mode ? `MODE: ${m.mode.toUpperCase()}   ${m.require === "unanimous" ? "· UNANIMITY REQUIRED" : "· MAJORITY RULE"}` : "";
+  for (const a of Object.keys(voteRows)) {
+    const r = voteRows[a], v = S.verdict[a];
+    const col = v ? { approve: "var(--grn)", conditional: "var(--amb)", reject: "var(--red)" }[v.verdict] : null;
+    r.chip.style.fill = col || "none";
+    r.chip.style.stroke = col || "#7a3c06";
+    r.word.textContent = v ? (STATE_TEXT[v.verdict] || ["?"])[0] : (["failed", "timeout"].includes(S.state[a]) ? "✕" : "--");
+    r.word.style.fill = col ? "#0a0400" : "var(--org)";
+    r.word.setAttribute("font-size", v && v.verdict === "conditional" ? 15 : 20);
+  }
+  // resolution box
+  const running = Object.values(S.state).some(s => ["running", "retrying", "rotating"].includes(s));
+  resultBox.setAttribute("class", "");
+  resultKanji.classList.remove("flash");
+  if (S.consensus) {
+    const c = S.consensus, [k, en] = RESULT_TEXT[c.verdict] || ["----", ""];
+    resultBox.setAttribute("class", c.verdict);
+    resultKanji.textContent = k;
+    resultKanji.setAttribute("font-size", k.length > 2 ? 44 : 64);
+    resultEn.textContent = en;
+    consensusLabel.textContent = c.label;
+    confLabel.textContent = `CONFIDENCE ${Math.round(c.confidence * 100)}%` + (c.veto.length ? "  ·  拒否権 VETO" : "");
+    const votes = Object.values(c.votes);
+    tally.textContent = `承認 ${votes.filter(v => v === "approve").length}  条件 ${votes.filter(v => v === "conditional").length}  否定 ${votes.filter(v => v === "reject").length}`;
+  } else if (running) {
+    resultKanji.textContent = "審議中"; resultKanji.setAttribute("font-size", 52);
+    resultKanji.classList.add("flash"); resultEn.textContent = "UNDER DELIBERATION";
+  } else if (Object.values(S.state).some(s => s === "success")) {
+    resultKanji.textContent = "集計中"; resultKanji.setAttribute("font-size", 52);
+    resultKanji.classList.add("flash"); resultEn.textContent = "TALLYING";
+  } else {
+    resultKanji.textContent = "----"; resultKanji.setAttribute("font-size", 64); resultEn.textContent = "";
+  }
+  // findings list
+  findingRows.replaceChildren();
+  let y = 466;
+  const all = [];
+  for (const a of ["melchior", "balthasar", "caspar"]) {
+    const v = S.verdict[a]; if (!v) continue;
+    for (const f of v.findings) all.push({ a, ...f });
+  }
+  const order = { critical: 0, warning: 1, info: 2 };
+  all.sort((p, q) => (order[p.severity] ?? 3) - (order[q.severity] ?? 3));
+  for (const f of all.slice(0, 10)) {
+    const col = { critical: "var(--red)", warning: "var(--amb)", info: "var(--cyn)" }[f.severity] || "var(--org)";
+    el("rect", { x: 1326, y: y - 11, width: 10, height: 10 }, findingRows).style.fill = col;
+    const t = txt(findingRows, 1344, y, `${f.a.slice(0, 3).toUpperCase()} ${f.title}`, "mono", 13);
+    t.style.fill = col;
+    if (f.title.length > 22) t.textContent = `${f.a.slice(0, 3).toUpperCase()} ${f.title.slice(0, 21)}…`;
+    y += 26;
+  }
+  if (!all.length) txt(findingRows, 1326, 466, S.consensus ? "NONE REPORTED" : "AWAITING DATA", "mono", 14);
+}
+function render() {
+  for (const a of Object.keys(UNITS)) renderUnit(a);
+  renderLinks();
+  renderHud();
+}
+
+// ---------------------------------------------------------------- per-frame animation
+function tick() {
+  const now = eventNow();
+  for (const [a, U] of Object.entries(UNITS)) {
+    const st = S.start[a];
+    if (st == null) { U.timer.textContent = ""; continue; }
+    const end = S.end[a] != null ? S.end[a] : now;
+    U.timer.textContent = fmtT(Math.max(0, end - st));
+  }
+  for (const L of LINKS) {
+    const active = L.state === "isolated" || L.state === "concur" || L.state === "partial" || L.state === "dissent";
+    if (active && Math.random() < (L.state === "isolated" ? 0.04 : 0.08))
+      L.particles.push({ s: 0, dir: Math.random() < 0.5 ? 1 : -1, v: 0.008 + Math.random() * 0.01,
+                         n: el("rect", { class: "pulse", width: 12, height: 12, x: -20, y: -20 }, L.pulses) });
+    const fill = { concur: "var(--grn)", partial: "var(--amb)", dissent: "var(--red)" }[L.state] || "var(--org)";
+    L.particles = L.particles.filter(p => {
+      p.s += p.v;
+      if (p.s >= 1 || !active) { p.n.remove(); return false; }
+      // dissent pulses turn back at the middle: the two sides never meet
+      const d = L.state === "dissent" ? (p.s < 0.5 ? p.s : 1 - p.s) : p.s;
+      const g = p.dir > 0 ? d : 1 - d;
+      const x = L.p[0] + (L.q[0] - L.p[0]) * g, y = L.p[1] + (L.q[1] - L.p[1]) * g;
+      p.n.setAttribute("x", x - 6); p.n.setAttribute("y", y - 6); p.n.style.fill = fill;
+      p.n.setAttribute("opacity", L.state === "isolated" ? 0.45 : 0.95);
+      return true;
+    });
+  }
+  requestAnimationFrame(tick);
+}
+
+// ---------------------------------------------------------------- events
+const STATE_LOG = {
+  running:  ["審議開始  DELIBERATION START", ""],
+  retrying: ["再試行  RETRYING (malformed answer)", "warn"],
+  rotating: ["交代  ROTATING TO FALLBACK MODEL", "warn"],
+  success:  ["回答受信  ANSWER RECEIVED", "good"],
+  timeout:  ["応答無  TIMEOUT", "bad"],
+  failed:   ["障害  FAULT — EXCLUDED FROM VOTE", "bad"],
+};
+function apply(ev) {
+  S.nowT = Math.max(S.nowT, ev.t || 0);
+  if (!S.replay && S.clockOffset === null) S.clockOffset = performance.now() / 1000 - (ev.t || 0);
+  switch (ev.type) {
+    case "meta":
+      S.meta = ev; S.mode = ev.mode || "";
+      log(`MAGI SYSTEM ONLINE · MODE ${String(ev.mode || "").toUpperCase()} · CODE ${ev.code || "---"}`);
+      log("提訴受理  APPEAL ACCEPTED — 3 UNITS SEATED, ISOLATED", "");
+      break;
+    case "state": {
+      const a = ev.agent;
+      if (ev.state === "running" && S.verdict[a]) {   // a new round (segmented runs)
+        S.verdict = {}; S.consensus = null; S.start = {}; S.end = {};
+      }
+      if (ev.state === "running" && S.start[a] == null) S.start[a] = ev.t;
+      if (["success", "failed", "timeout"].includes(ev.state)) S.end[a] = ev.t;
+      if (ev.state === "running" || ev.state === "retrying" || ev.state === "rotating") delete S.end[a];
+      S.state[a] = ev.state;
+      const [m, lvl] = STATE_LOG[ev.state] || [ev.state.toUpperCase(), ""];
+      log(`${tag(a).padEnd(12)} >> ${m}`, lvl);
+      break;
+    }
+    case "log":
+      log(ev.text, ev.level === "warn" ? "warn" : ev.level === "error" ? "bad" : "");
+      break;
+    case "verdict": {
+      for (const v of ev.agents) {
+        S.verdict[v.agent] = v;
+        const [k, en] = STATE_TEXT[v.verdict] || ["?", v.verdict];
+        log(`${tag(v.agent).padEnd(12)} >> 投票 VOTE: ${k} ${en} (${Math.round(v.confidence * 100)}%)`,
+            v.verdict === "reject" ? "bad" : v.verdict === "conditional" ? "warn" : "good");
+      }
+      for (const f of ev.failed || []) log(`${tag(f).padEnd(12)} >> 棄権  ABSTAINED`, "bad");
+      S.consensus = ev.consensus;
+      const c = ev.consensus, [k, en] = RESULT_TEXT[c.verdict] || ["?", ""];
+      log(`決議  RESOLUTION: ${k} ${en} — ${c.label}`, c.verdict === "reject" ? "bad" : c.verdict === "conditional" ? "warn" : "good");
+      bannerKanji.textContent = k;
+      bannerKanji.setAttribute("font-size", k.length > 2 ? 130 : 170);
+      bannerEn.textContent = `${en}   ·   ${c.label}`;
+      banner.setAttribute("class", c.verdict);
+      setTimeout(() => banner.classList.add("show"), 900);
+      setTimeout(() => banner.classList.remove("show"), 6500);
+      break;
+    }
+    case "end":
+      S.ended = true;
+      log("審議終了  SESSION CLOSED");
+      setLive(S.replay ? "REPLAY" : "ARCHIVED");
+      break;
+  }
+  render();
+}
+function setLive(s) {
+  liveTag.textContent = (s === "LIVE" ? "● " : "■ ") + s;
+  liveTag.style.fill = s === "LIVE" ? "var(--grn)" : s === "LINK LOST" ? "var(--red)" : "var(--org)";
+  liveTag.classList.toggle("flash", s === "LIVE");
+}
+
+// ---------------------------------------------------------------- detail drawer
+function showDetail(a) {
+  const v = S.verdict[a]; if (!v) return;
+  const body = $("detailBody");
+  body.replaceChildren();
+  const h = document.createElement("h2"); h.textContent = tag(a); body.appendChild(h);
+  const r = document.createElement("div"); r.className = "v " + v.verdict;
+  r.textContent = `${(STATE_TEXT[v.verdict] || ["", v.verdict]).join("  ")}  ·  CONFIDENCE ${Math.round(v.confidence * 100)}%`;
+  body.appendChild(r);
+  const p = document.createElement("div"); p.textContent = v.summary; body.appendChild(p);
+  if (v.findings.length) {
+    const ul = document.createElement("ul");
+    for (const f of v.findings) {
+      const li = document.createElement("li"); li.className = f.severity;
+      li.textContent = `[${f.severity.toUpperCase()}] ${f.title}`; ul.appendChild(li);
+    }
+    body.appendChild(ul);
+  }
+  $("detail").classList.add("show");
+}
+document.querySelector("#detail .close").addEventListener("click", () => $("detail").classList.remove("show"));
+document.addEventListener("keydown", e => { if (e.key === "Escape") $("detail").classList.remove("show"); });
+
+// ---------------------------------------------------------------- feed
+function playReplay(events) {
+  setLive("REPLAY");
+  S.ended = false; let i = 0;
+  const step = () => {
+    if (i >= events.length) return;
+    const ev = events[i++];
+    apply(ev);
+    const next = events[i];
+    // real gaps are minutes long; replay them compressed
+    const gap = next ? Math.min(Math.max((next.t - ev.t) * 0.25, 0.25), 1.4) : 0;
+    if (next) setTimeout(step, (next.type === "verdict" ? 1.6 : gap) * 1000);
+  };
+  step();
+}
+render();
+requestAnimationFrame(tick);
+if (S.replay) {
+  playReplay(REPLAY);
+  liveTag.style.cursor = "pointer";
+  liveTag.addEventListener("click", () => location.reload());
+} else {
+  setLive("LINK");
+  const src = new EventSource("/events");
+  src.onopen = () => { if (!S.ended) setLive("LIVE"); };
+  src.onmessage = m => { try { apply(JSON.parse(m.data)); } catch (e) { /* ignore a bad frame */ } if (S.ended) src.close(); };
+  src.onerror = () => { if (!S.ended) setLive("LINK LOST"); src.close(); };
+}
+</script>
+</body>
+</html>

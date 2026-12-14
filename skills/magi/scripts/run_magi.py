@@ -27,9 +27,10 @@ import re
 import shutil
 import subprocess
 import sys
+import time
 from dataclasses import dataclass
 from pathlib import Path
-from typing import IO, Any, Mapping
+from typing import IO, Any, Callable, Mapping
 
 # Bootstrap: make sibling modules importable under invocations that do NOT
 # auto-inject this directory into sys.path (e.g. ``python -m
@@ -49,6 +50,7 @@ from models import (  # noqa: E402
     resolve_model,
 )
 from sanitize import InvalidInputError, build_user_prompt  # noqa: E402
+from magi_console import MagiConsole, env_enabled  # noqa: E402
 from status_display import StatusDisplay  # noqa: E402
 from stderr_shim import _buffered_stderr_while  # noqa: E402
 from synthesize import (  # noqa: E402
@@ -319,6 +321,24 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         help="Disable the live status tree display",
     )
     parser.add_argument(
+        "--console",
+        dest="console",
+        action="store_true",
+        help=(
+            "Open the MAGI deliberation console: a live graphic page on localhost that "
+            "shows the three mages, their states and their votes while they work. Also "
+            "written as magi-console.html (a replay) into the output directory. "
+            "MAGI_CONSOLE=1 turns it on by default; MAGI_CONSOLE_NO_BROWSER=1 serves it "
+            "without opening a browser."
+        ),
+    )
+    parser.add_argument(
+        "--no-console",
+        dest="console",
+        action="store_false",
+        help="Do not open the deliberation console, even when MAGI_CONSOLE=1.",
+    )
+    parser.add_argument(
         "--check-prompts",
         action="store_true",
         help=(
@@ -413,7 +433,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     # ``model_source`` is declared here with its siblings, not only assigned in
     # the body below: a hand-built Namespace (tests, embedders) would otherwise
     # reach the report step without it and crash AFTER the verdict exists.
-    parser.set_defaults(show_status=True, enrich=True, model_source=None)
+    parser.set_defaults(show_status=True, enrich=True, model_source=None, console=env_enabled())
     args = parser.parse_args(argv)
     # ``--keep-runs 0`` is ambiguous: a naive reading is "keep nothing"
     # (wipe), but the legacy contract for ``cleanup_old_runs(keep)`` treats
@@ -1687,6 +1707,7 @@ async def run_orchestrator(
     show_status: bool = True,
     max_attempts: int = DEFAULT_MAX_ATTEMPTS,
     tools: tuple[str, ...] = (),
+    observer: Callable[[str, str], None] | None = None,
 ) -> dict[str, Any]:
     """Run all three agents concurrently and synthesize results.
 
@@ -1831,6 +1852,11 @@ async def run_orchestrator(
         if state == "retrying":
             retried.add(name)
         _safe_display_update(display, name, state, log_gate)
+        if observer is not None:
+            try:
+                observer(name, state)
+            except Exception:  # noqa: BLE001 — an observer is decoration, never fatal
+                pass
 
     if display is not None:
         try:
@@ -1937,6 +1963,35 @@ async def run_orchestrator(
         }
 
     return report
+
+
+def _start_console(args: argparse.Namespace, input_chars: int) -> MagiConsole | None:
+    """Start the deliberation console for this run; ``None`` if it cannot start.
+
+    Args:
+        args: The parsed CLI namespace (mode, web, require, model).
+        input_chars: Size of the raw input, shown as the screen's EXTENTION readout.
+
+    Returns:
+        The running console, or ``None``. A console that fails never stops the run.
+    """
+    try:
+        code = f"{(int(time.time()) ^ os.getpid()) % 1000:03d}"
+        console = MagiConsole(
+            list(AGENTS),
+            meta={
+                "mode": args.mode,
+                "web": bool(getattr(args, "web", False)),
+                "require": getattr(args, "require", REQUIRE_MAJORITY),
+                "model": "ollama" if getattr(args, "ollama", False) else (args.model or ""),
+                "input_chars": input_chars,
+                "code": code,
+            },
+        )
+        return console if console.start() else None
+    except Exception as exc:  # noqa: BLE001 — the console must never fail the run
+        print(f"[!] WARNING: MAGI console unavailable ({exc})", file=sys.stderr)
+        return None
 
 
 def _enable_utf8_console_io() -> None:
@@ -2404,6 +2459,7 @@ def main() -> None:
     # run leaves orphaned ``magi-run-*`` dirs that ``cleanup_old_runs``
     # only prunes opportunistically on the *next* run.
     report: dict[str, Any] | None = None
+    console = _start_console(args, raw_input_chars) if args.console else None
     try:
         report = asyncio.run(
             run_orchestrator(
@@ -2416,9 +2472,13 @@ def main() -> None:
                 show_status=args.show_status,
                 max_attempts=args.max_attempts,
                 tools=WEB_TOOLS if args.web else (),
+                observer=console.state if console is not None else None,
             )
         )
     except BaseException as exc:
+        if console is not None:
+            console.log(f"RUN ABORTED: {exc.__class__.__name__}", "error")
+            console.close(None)
         if is_temp_dir:
             try:
                 shutil.rmtree(output_dir)
@@ -2486,6 +2546,8 @@ def main() -> None:
     # path is untouched.
     report["consensus"] = apply_requirement(report["consensus"], report["agents"], args.require)
     report["mode"] = args.mode
+    if console is not None:
+        console.verdict(report)
     # Whether the mages could reach the web. A top-level key of its own: the
     # ``model`` block has one pinned shape on both backends.
     report["web"] = bool(args.web)
@@ -2591,6 +2653,9 @@ def main() -> None:
     # R18 made ACTIVE: filing the counts was not enough (MAGI gate, Caspar). Announced here,
     # after the report exists, so the message and the file it points to always agree.
     announce_extraction_failures(report.get("extraction_failures", {}))
+
+    if console is not None:
+        console.close(output_dir)
 
     print(f"\nFull report saved to: {report_path}")
     total_usd = report["cost"]["total_usd"]

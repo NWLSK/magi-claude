@@ -254,11 +254,36 @@ python skills/magi/scripts/run_magi.py <mode> <file_or_text> [--model opus] [--t
 | `--ollama-init` | — | Initialise the project for `magi-rs` (`magi-rs init -w <cwd>`, creates `.magi/`) and exit |
 | `--timeout` | `900` / `16820` | Per-agent timeout in seconds (`900` on the Claude path; `16820` with `--ollama`, where it also sets each mage's per-attempt budget) |
 | `--output-dir` | auto | Directory for agent outputs (default: temp dir) |
+| `--console` / `--no-console` | off (`MAGI_CONSOLE=1` turns it on) | Open the [deliberation console](#deliberation-console) in the browser while the mages work |
 | `-o`, `--out` | — | Redirect the human-readable verdict report to a file (suppressing it on stdout); on a write failure it warns and falls back to stdout so the verdict is never lost |
 
 With `--ollama`, `general` runs as `analysis` with the original prompts and no web access
 (the open-weight executor knows only the three original modes); the run says so on stderr
 and records `requested_mode` in the report.
+
+### Deliberation console
+
+`--console` opens a live page on `127.0.0.1` drawn after the MAGI screen in the series:
+BALTHASAR·2 above, CASPER·3 and MELCHIOR·1 below, joined by data links, with the appeal
+(提訴) and resolution (決議) panels on either side.
+
+- **Inside each unit:** its state (待機 standby, 審議中 deliberating, 再試行 retry, 回答
+  answer received, 応答無 timeout, 障害 fault), a run timer, and after the vote its verdict
+  (承認 approve in green, 条件付 conditional in amber, 否定 reject in red), its confidence
+  and its findings by severity. Click a unit to read its summary and findings.
+- **Between the units:** while they work, the links read 隔離 ISOLATED, because the mages
+  never see each other's output. After the vote each link shows how that pair voted:
+  同調 CONCUR (same verdict), 部分同調 PARTIAL (both on the approve side), 相違 DISSENT
+  (opposite sides) or 断線 SEVERED (one of them failed).
+- **Resolution:** the 決議 panel and a full-width banner show the outcome (承認, 条件付承認
+  or 否決), the consensus label and its confidence. An event log runs along the bottom.
+
+The run also writes `magi-console.html` into the output directory. It is the same page
+with the whole run embedded, and it replays the deliberation without a server, so you can
+open it later or on another machine. `MAGI_CONSOLE=1` turns the console on for every run,
+`MAGI_CONSOLE_NO_BROWSER=1` serves the page without opening a browser, and
+`MAGI_CONSOLE_PORT` fixes the port. The console only displays the run: if it cannot
+start, the run continues without it.
 
 ---
 
@@ -443,6 +468,8 @@ skills/magi/
     balthasar.md              -- Pragmatist system prompt
     caspar.md                 -- Critic system prompt (adversarial by design)
     general/                  -- General-mode prompts: Scientist, Guardian, Human
+  console/
+    index.html                -- Deliberation console page (live and replay)
   references/
     output-format.md          -- Report format rules, native and fallback paths
   scripts/
@@ -453,6 +480,7 @@ skills/magi/
     consensus.py              -- VERDICT_WEIGHT + determine_consensus (weight-based scoring)
     reporting.py              -- AGENT_TITLES + format_banner + format_report (ASCII)
     parse_agent_output.py     -- transport unwrap + verdict extraction between the markers
+    magi_console.py           -- Deliberation console: localhost server, event stream, replay file
 tests/
   test_synthesize.py          -- validation, consensus, confidence, dedup, labels
   test_verdict_markers.py     -- the sentinel: extraction, both marker predicates, hypothesis
