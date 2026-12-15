@@ -258,3 +258,16 @@ class TestOrchestratorObserver:
         )
         assert report["consensus"]["consensus_verdict"] == "approve"
         assert len(seen) == 6 and seen[0] == ("caspar", "running")
+
+
+class TestDemo:
+    def test_demo_plays_a_full_council_and_writes_a_replay(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    ) -> None:
+        import magi_console
+
+        monkeypatch.setattr(magi_console.time, "sleep", lambda _s: None)
+        url = magi_console.run_demo(str(tmp_path), open_browser=False)
+        assert url is not None
+        page = (tmp_path / REPLAY_FILENAME).read_text(encoding="utf-8")
+        assert '"type": "verdict"' in page and '"GO WITH CAVEATS (2-1)"' in page

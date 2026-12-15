@@ -377,3 +377,111 @@ class MagiConsole:
         if replay:
             print(f"[MAGI] console replay: {replay}", file=sys.stderr)
         return replay
+
+
+# -- demo -------------------------------------------------------------------
+
+#: A canned council for ``--demo``: a split vote, so every colour and link state shows.
+_DEMO_REPORT: dict[str, Any] = {
+    "agents": [
+        {
+            "agent": "melchior",
+            "verdict": "conditional",
+            "confidence": 0.82,
+            "summary": "The rewrite can pay off, but only after the slow paths are measured.",
+            "findings": [
+                {"severity": "warning", "title": "No profiling data behind the speed claim"},
+                {"severity": "info", "title": "Hot paths can move to Rust one at a time"},
+            ],
+        },
+        {
+            "agent": "balthasar",
+            "verdict": "approve",
+            "confidence": 0.74,
+            "summary": "Acceptable if the old system keeps running until the new one is proven.",
+            "findings": [{"severity": "info", "title": "Keep the monolith as a fallback"}],
+        },
+        {
+            "agent": "caspar",
+            "verdict": "reject",
+            "confidence": 0.88,
+            "summary": "Six months without new features is a risk a three-person team cannot carry.",
+            "findings": [
+                {"severity": "critical", "title": "Roadmap frozen for six months"},
+                {"severity": "warning", "title": "One engineer holds all the Rust knowledge"},
+            ],
+        },
+    ],
+    "consensus": {
+        "consensus": "GO WITH CAVEATS (2-1)",
+        "consensus_verdict": "conditional",
+        "confidence": 0.71,
+        "votes": {"melchior": "conditional", "balthasar": "approve", "caspar": "reject"},
+        "dissent": [{"agent": "caspar"}],
+    },
+}
+
+#: The demo's timeline: (seconds to wait, mage, state).
+_DEMO_PLAN: tuple[tuple[float, str, str], ...] = (
+    (2.0, "melchior", "running"),
+    (0.3, "balthasar", "running"),
+    (0.3, "caspar", "running"),
+    (4.0, "caspar", "retrying"),
+    (1.0, "caspar", "running"),
+    (3.0, "melchior", "success"),
+    (2.0, "balthasar", "success"),
+    (3.0, "caspar", "success"),
+)
+
+
+def run_demo(output_dir: str | None = None, *, open_browser: bool | None = None) -> str | None:
+    """Play a simulated deliberation in the console; no agent runs, nothing is spent.
+
+    Args:
+        output_dir: Where to write the replay; ``None`` writes none.
+        open_browser: As for :class:`MagiConsole`.
+
+    Returns:
+        The console's URL, or ``None`` when it could not start.
+    """
+    console = MagiConsole(
+        ["caspar", "melchior", "balthasar"],
+        meta={
+            "mode": "general",
+            "web": False,
+            "require": "majority",
+            "model": "demo",
+            "input_chars": 214,
+            "code": "000",
+        },
+        open_browser=open_browser,
+        linger=8.0,
+    )
+    url = console.start()
+    if url is None:
+        return None
+    console.log("DEMO RUN — SIMULATED DATA, NO AGENTS LAUNCHED", "warn")
+    for delay, agent, state in _DEMO_PLAN:
+        time.sleep(delay)
+        console.state(agent, state)
+    time.sleep(1.0)
+    console.verdict(_DEMO_REPORT)
+    time.sleep(6.0)
+    console.close(output_dir)
+    return url
+
+
+if __name__ == "__main__":
+    import argparse
+
+    parser = argparse.ArgumentParser(description="MAGI deliberation console")
+    parser.add_argument(
+        "--demo",
+        action="store_true",
+        help="Play a simulated deliberation in the browser (no agents, no cost).",
+    )
+    parser.add_argument("--output-dir", help="Also write the replay file here.")
+    cli = parser.parse_args()
+    if not cli.demo:
+        parser.error("nothing to do: pass --demo")
+    sys.exit(0 if run_demo(cli.output_dir) else 1)

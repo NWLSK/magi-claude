@@ -289,6 +289,12 @@ The run also writes `magi-console.html` into the output directory. It is the sam
 with the whole run embedded, and it replays the deliberation without a server, so you can
 open it later or on another machine.
 
+To see the console without running the mages (no agents, no cost), play the demo:
+
+```bash
+python skills/magi/scripts/magi_console.py --demo
+```
+
 The console is on by default. `--no-console` turns it off for one run and
 `MAGI_CONSOLE=0` turns it off for every run. When a `CI` variable is set (as CI services
 do), it stays off unless `MAGI_CONSOLE=1` or `--console` asks for it.
