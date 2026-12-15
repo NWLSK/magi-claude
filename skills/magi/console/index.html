@@ -143,25 +143,47 @@ function txt(parent, x, y, s, cls, size, opts) {
   return t;
 }
 const pts = a => a.map(p => p.join(",")).join(" ");
+// Grow a convex polygon (clockwise on screen) by d: shift every edge outwards, then
+// meet neighbouring edges, so cut corners keep their angle in the outer frame.
+function offsetPolygon(poly, d) {
+  const n = poly.length, lines = [];
+  for (let i = 0; i < n; i++) {
+    const [ax, ay] = poly[i], [bx, by] = poly[(i + 1) % n];
+    const l = Math.hypot(bx - ax, by - ay), ox = (by - ay) / l * d, oy = (bx - ax) / l * -d;
+    lines.push([[ax + ox, ay + oy], [bx - ax, by - ay]]);
+  }
+  return poly.map((_, i) => {
+    const [[px, py], [rx, ry]] = lines[(i + n - 1) % n], [[qx, qy], [sx, sy]] = lines[i];
+    const t = ((qx - px) * sy - (qy - py) * sx) / (rx * sy - ry * sx);
+    return [px + rx * t, py + ry * t];
+  });
+}
 const $ = id => document.getElementById(id);
 
 // ---------------------------------------------------------------- geometry
+// The cut corners that face each other are parallel 45-degree edges, offset along
+// their common normal by GAP on each axis, so every diagonal link meets both cuts
+// square on. CUT is the size of a cut corner.
+const CUT = 110, GAP = 50;
 const UNITS = {
-  balthasar: { label: "BALTHASAR", num: 2, box: [600, 150, 1000, 400],
-               poly: [[600,150],[1000,150],[1000,350],[950,400],[650,400],[600,350]] },
-  caspar:    { label: "CASPER", num: 3, box: [330, 470, 740, 760], timerInset: 64,
-               poly: [[330,470],[690,470],[740,520],[740,760],[330,760]] },
-  melchior:  { label: "MELCHIOR", num: 1, box: [860, 470, 1270, 760], nameInset: 60,
-               poly: [[910,470],[1270,470],[1270,760],[860,760],[860,520]] },
+  balthasar: { label: "BALTHASAR", num: 2, box: [620, 150, 980, 460], barLift: 70,
+               poly: [[620,150],[980,150],[980,460-CUT],[980-CUT,460],[620+CUT,460],[620,460-CUT]] },
+  caspar:    { label: "CASPER", num: 3, box: [320, 400, 680, 760], timerInset: 88,
+               poly: [[320,400],[680-CUT,400],[680,400+CUT],[680,760],[320,760]] },
+  melchior:  { label: "MELCHIOR", num: 1, box: [920, 400, 1280, 760], nameInset: 82,
+               poly: [[920+CUT,400],[1280,400],[1280,760],[920,760],[920,400+CUT]] },
 };
 const ROLES = {
   general: { melchior: "SCIENTIST · 科学者", balthasar: "GUARDIAN · 母", caspar: "HUMAN · 女" },
   other:   { melchior: "SCIENTIST · 科学者", balthasar: "PRAGMATIST · 実務", caspar: "CRITIC · 批判" },
 };
 const LINKS = [
-  { id: "bc", a: "balthasar", b: "caspar",   p: [625, 375], q: [715, 495], lab: [598, 452], anchor: "end" },
-  { id: "bm", a: "balthasar", b: "melchior", p: [975, 375], q: [885, 495], lab: [1002, 452], anchor: "start" },
-  { id: "cm", a: "caspar",    b: "melchior", p: [740, 640], q: [860, 640], lab: [800, 692], anchor: "middle" },
+  // p and q are the midpoints of the two facing cuts (or sides); w is the bar's width.
+  { id: "bc", a: "balthasar", b: "caspar",   p: [620 + CUT/2, 460 - CUT/2], q: [680 - CUT/2, 400 + CUT/2],
+    w: 64, lab: [604, 386], anchor: "end" },
+  { id: "bm", a: "balthasar", b: "melchior", p: [980 - CUT/2, 460 - CUT/2], q: [920 + CUT/2, 400 + CUT/2],
+    w: 64, lab: [996, 386], anchor: "start" },
+  { id: "cm", a: "caspar",    b: "melchior", p: [680, 690], q: [920, 690], w: 44, lab: [800, 742], anchor: "middle" },
 ];
 const STATE_TEXT = {
   pending:  ["待機",   "STANDBY"],
@@ -216,7 +238,7 @@ txt(chrome, 800, 66, "MAGI SYSTEM  —  DELIBERATION MONITOR", "serif", 30, { an
 const modeTag = txt(chrome, 800, 112, "", "mono", 17, { anchor: "middle" });
 const liveTag = txt(chrome, 1280, 112, "● LINK", "mono", 17, { anchor: "end" });
 // center seal
-txt(chrome, 800, 462, "MAGI", "serif", 54, { anchor: "middle", len: 140 });
+txt(chrome, 800, 580, "MAGI", "serif", 64, { anchor: "middle", len: 170 });
 
 // readout (left column)
 const hud = $("hud");
@@ -256,7 +278,7 @@ const linkLayer = $("links");
 for (const L of LINKS) {
   const g = el("g", { class: "link" }, linkLayer);
   const [px, py] = L.p, [qx, qy] = L.q;
-  const len = Math.hypot(qx - px, qy - py), nx = -(qy - py) / len * 17, ny = (qx - px) / len * 17;
+  const len = Math.hypot(qx - px, qy - py), nx = -(qy - py) / len * L.w / 2, ny = (qx - px) / len * L.w / 2;
   el("polygon", { class: "chan", points: pts([[px+nx,py+ny],[qx+nx,qy+ny],[qx-nx,qy-ny],[px-nx,py-ny]]) }, g);
   el("line", { class: "core", x1: px, y1: py, x2: qx, y2: qy }, g);
   L.pulses = el("g", {}, g);
@@ -273,7 +295,7 @@ for (const [name, U] of Object.entries(UNITS)) {
   const cp = el("clipPath", { id: clipId }, g);
   el("polygon", { points: pts(U.poly) }, cp);
   // outer frame, offset outwards a little (the double border of the screen)
-  const outer = U.poly.map(([x, y]) => [x + (x <= cx ? -8 : 8), y + (y <= (y0 + y1) / 2 ? -8 : 8)]);
+  const outer = offsetPolygon(U.poly, 8);
   el("polygon", { class: "frame", points: pts(outer) }, g);
   el("polygon", { class: "body", points: pts(U.poly) }, g);
   const scan = el("rect", { class: "scan", x: x0, y: y0, width: x1 - x0, height: 46,
@@ -285,7 +307,7 @@ for (const [name, U] of Object.entries(UNITS)) {
   const mid = (y0 + y1) / 2 + (y1 - y0 < 280 ? 6 : 30);
   U.big = txt(g, cx, mid + 10, "待機", "serif", 82, { anchor: "middle" });
   U.en = txt(g, cx, mid + 44, "STANDBY", "mono", 18, { anchor: "middle" });
-  U.timer = txt(g, x1 - (U.timerInset || 22), y0 + 38, "", "mono", 18, { anchor: "end" });
+  U.timer = txt(g, x1 - (U.timerInset || 22), y0 + 62, "", "mono", 16, { anchor: "end" });
   U.conf = el("g", {}, g);
   U.g = g;
   g.addEventListener("click", () => showDetail(name));
@@ -336,7 +358,7 @@ function renderUnit(a) {
   // confidence bar + finding pips once a verdict is in
   U.conf.replaceChildren();
   if (v) {
-    const [x0, y0, x1, y1] = U.box, w = x1 - x0 - 160, y = y1 - (a === "balthasar" ? 34 : 30);
+    const [x0, y0, x1, y1] = U.box, w = x1 - x0 - 160, y = y1 - (U.barLift || 30);
     const bx = x0 + 70;
     el("rect", { x: bx, y, width: w, height: 12, fill: "none", stroke: "#0a0400", "stroke-width": 2 }, U.conf);
     el("rect", { x: bx, y, width: w * v.confidence, height: 12, fill: "#0a0400" }, U.conf);
@@ -344,7 +366,7 @@ function renderUnit(a) {
     let px = x1 - (U.timerInset || 22) - 10;
     for (const [sev, color] of [["info", "#003a52"], ["warning", "#5a3d00"], ["critical", "#7a0000"]]) {
       for (let i = 0; i < Math.min(v.severities[sev] || 0, 10); i++) {
-        el("rect", { x: px, y: y0 + 52, width: 10, height: 10, fill: color }, U.conf);
+        el("rect", { x: px, y: y0 + 74, width: 10, height: 10, fill: color }, U.conf);
         px -= 14;
       }
     }
