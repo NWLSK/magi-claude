@@ -8,7 +8,8 @@ description: >
   Use it for requests with genuine uncertainty, real trade-offs or significant
   consequences. This is the full council: it launches three separate agents. Trigger
   phrases: "MAGI", "ask the MAGI", "full MAGI", "three perspectives",
-  "multi-perspective analysis", "MAGI review". A plain "MAGI" means this skill; only
+  "multi-perspective analysis", "MAGI review". A model in parentheses picks the mages'
+  model: "call the MAGI (sonnet)", "MAGI (haiku)". A plain "MAGI" means this skill; only
   "MAGI lite" or "quick MAGI" belongs to the separate magi-lite skill. NOT for trivial
   questions or anything with one obvious answer.
 ---
@@ -49,7 +50,7 @@ from this conversation.
 
 | Option | Use |
 |--------|-----|
-| `--model opus\|sonnet\|haiku` | Default `opus`. Change only if the user asks ("use sonnet"). An unsupported model: say which are valid and use `opus`. |
+| `--model opus\|sonnet\|haiku` | Default `opus`. Change only if the user names a model: with the selector, a model in parentheses after MAGI ("call the MAGI (sonnet)", "MAGI (haiku)"), or in words ("use sonnet"). Never pick a cheaper model on your own. An unsupported model: say which are valid and use `opus`. |
 | `--web` / `--no-web` | Web search and page reading for the mages. On by default in `general`, off elsewhere. Pass `--web` in another mode only if the user asks for it; pass `--no-web` if they ask for no internet. |
 | `--require unanimous` | For actions the user describes as irreversible or high-stakes (deleting data, a production migration, a large financial or legal commitment), or when they ask for unanimity. Anything short of three plain approves becomes `HOLD -- VETO`. |
 | `--timeout <s>` | Per-agent timeout, default 900. |

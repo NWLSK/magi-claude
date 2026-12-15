@@ -541,6 +541,15 @@ class TestMainSkillFile:
         assert "references/output-format.md" in self.SKILL.read_text(encoding="utf-8")
         assert (self.SKILL.parent / "references" / "output-format.md").is_file()
 
+    def test_it_documents_the_model_selector(self):
+        """ "call the MAGI (sonnet)" picks the model; opus stays the default."""
+        text = self.SKILL.read_text(encoding="utf-8")
+        description = text.split("---", 2)[1]
+        assert '"call the MAGI (sonnet)"' in description
+        assert '"MAGI (haiku)"' in description
+        assert "Default `opus`" in text
+        assert "Never pick a cheaper model on your own" in text
+
     def test_it_stays_well_under_its_former_size(self):
         """It was 17 KB, read in full on every invocation."""
         assert self.SKILL.stat().st_size < 9_000

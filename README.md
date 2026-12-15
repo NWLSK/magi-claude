@@ -218,7 +218,14 @@ MAGI review this code
 Give me three perspectives on this design
 MAGI analysis of this problem
 Ask the MAGI: should I take the job offer in Lisbon?
+Call the MAGI (sonnet): is this refactor worth it?
 ```
+
+**Choosing the model.** The mages run on Opus unless you name another model. Put it in
+parentheses after MAGI, as in `call the MAGI (sonnet)` or `MAGI (haiku) review this`, or
+say it in words ("use sonnet"). Claude then passes `--model sonnet` (or `haiku`, `opus`)
+to the orchestrator, and the startup banner and the console's MODEL readout show which
+model ran. Claude does not switch to a cheaper model on its own.
 
 ### Modes
 
