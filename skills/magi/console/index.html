@@ -143,6 +143,15 @@ function txt(parent, x, y, s, cls, size, opts) {
   return t;
 }
 const pts = a => a.map(p => p.join(",")).join(" ");
+// Set a text and squeeze it, if needed, to fit maxW (it never grows).
+function fit(t, s, maxW) {
+  t.textContent = s;
+  t.removeAttribute("textLength"); t.removeAttribute("lengthAdjust");
+  if (t.getComputedTextLength() > maxW) {
+    t.setAttribute("textLength", maxW); t.setAttribute("lengthAdjust", "spacingAndGlyphs");
+  }
+}
+const clip = (s, n) => s.length > n ? s.slice(0, n - 1) + "…" : s;
 // Grow a convex polygon (clockwise on screen) by d: shift every edge outwards, then
 // meet neighbouring edges, so cut corners keep their angle in the outer frame.
 function offsetPolygon(poly, d) {
@@ -166,12 +175,18 @@ const $ = id => document.getElementById(id);
 // square on. CUT is the size of a cut corner.
 const CUT = 110, GAP = 50;
 const UNITS = {
-  balthasar: { label: "BALTHASAR", num: 2, box: [620, 150, 980, 460], barLift: 70,
-               poly: [[620,150],[980,150],[980,460-CUT],[980-CUT,460],[620+CUT,460],[620,460-CUT]] },
-  caspar:    { label: "CASPER", num: 3, box: [320, 400, 680, 760], timerInset: 88,
-               poly: [[320,400],[680-CUT,400],[680,400+CUT],[680,760],[320,760]] },
-  melchior:  { label: "MELCHIOR", num: 1, box: [920, 400, 1280, 760], nameInset: 82,
-               poly: [[920+CUT,400],[1280,400],[1280,760],[920,760],[920,400+CUT]] },
+  // lay: positions from the box's top-left. col is the x of the name/role/timer
+  // column (clear of a top cut); big, en and pips are baselines/tops on the centre
+  // line; bar is [x, y, width], kept between the cuts with room for its percentage.
+  balthasar: { label: "BALTHASAR", num: 2, box: [620, 150, 980, 460],
+               poly: [[620,150],[980,150],[980,460-CUT],[980-CUT,460],[620+CUT,460],[620,460-CUT]],
+               lay: { col: 20, big: 168, en: 198, pips: 212, bar: [90, 232, 160] } },
+  caspar:    { label: "CASPER", num: 3, box: [320, 400, 680, 760],
+               poly: [[320,400],[680-CUT,400],[680,400+CUT],[680,760],[320,760]],
+               lay: { col: 20, big: 220, en: 254, pips: 296, bar: [70, 326, 200] } },
+  melchior:  { label: "MELCHIOR", num: 1, box: [920, 400, 1280, 760],
+               poly: [[920+CUT,400],[1280,400],[1280,760],[920,760],[920,400+CUT]],
+               lay: { col: 118, big: 220, en: 254, pips: 296, bar: [70, 326, 200] } },
 };
 const ROLES = {
   general: { melchior: "SCIENTIST · 科学者", balthasar: "GUARDIAN · 母", caspar: "HUMAN · 女" },
@@ -301,13 +316,12 @@ for (const [name, U] of Object.entries(UNITS)) {
   const scan = el("rect", { class: "scan", x: x0, y: y0, width: x1 - x0, height: 46,
                             "clip-path": `url(#${clipId})` }, g);
   el("animate", { attributeName: "y", from: y0 - 46, to: y1, dur: "1.4s", repeatCount: "indefinite" }, scan);
-  const ni = U.nameInset || 20;
-  U.name = txt(g, x0 + ni, y0 + 38, `${U.label}·${U.num}`, "serif", 34, { len: U.label.length * 20 + 34 });
-  U.role = txt(g, x0 + ni + 2, y0 + 62, "", "mono", 15);
-  const mid = (y0 + y1) / 2 + (y1 - y0 < 280 ? 6 : 30);
-  U.big = txt(g, cx, mid + 10, "待機", "serif", 82, { anchor: "middle" });
-  U.en = txt(g, cx, mid + 44, "STANDBY", "mono", 18, { anchor: "middle" });
-  U.timer = txt(g, x1 - (U.timerInset || 22), y0 + 62, "", "mono", 16, { anchor: "end" });
+  const L = U.lay;
+  U.name = txt(g, x0 + L.col, y0 + 38, `${U.label}·${U.num}`, "serif", 34, { len: U.label.length * 20 + 34 });
+  U.role = txt(g, x0 + L.col + 2, y0 + 62, "", "mono", 15);
+  U.timer = txt(g, x0 + L.col + 2, y0 + 84, "", "mono", 16);
+  U.big = txt(g, cx, y0 + L.big, "待機", "serif", 82, { anchor: "middle" });
+  U.en = txt(g, cx, y0 + L.en, "STANDBY", "mono", 18, { anchor: "middle" });
   U.conf = el("g", {}, g);
   U.g = g;
   g.addEventListener("click", () => showDetail(name));
@@ -358,17 +372,18 @@ function renderUnit(a) {
   // confidence bar + finding pips once a verdict is in
   U.conf.replaceChildren();
   if (v) {
-    const [x0, y0, x1, y1] = U.box, w = x1 - x0 - 160, y = y1 - (U.barLift || 30);
-    const bx = x0 + 70;
+    const [x0, y0, x1] = U.box, [bdx, bdy, w] = U.lay.bar, bx = x0 + bdx, y = y0 + bdy;
     el("rect", { x: bx, y, width: w, height: 12, fill: "none", stroke: "#0a0400", "stroke-width": 2 }, U.conf);
     el("rect", { x: bx, y, width: w * v.confidence, height: 12, fill: "#0a0400" }, U.conf);
     txt(U.conf, bx + w + 8, y + 11, Math.round(v.confidence * 100) + "%", "mono", 15);
-    let px = x1 - (U.timerInset || 22) - 10;
-    for (const [sev, color] of [["info", "#003a52"], ["warning", "#5a3d00"], ["critical", "#7a0000"]]) {
-      for (let i = 0; i < Math.min(v.severities[sev] || 0, 10); i++) {
-        el("rect", { x: px, y: y0 + 74, width: 10, height: 10, fill: color }, U.conf);
-        px -= 14;
-      }
+    // findings pips, centred, at most 5 per severity (the drawer lists them all)
+    const pips = [];
+    for (const [sev, color] of [["critical", "#7a0000"], ["warning", "#5a3d00"], ["info", "#003a52"]])
+      for (let i = 0; i < Math.min(v.severities[sev] || 0, 5); i++) pips.push(color);
+    let px = (x0 + x1) / 2 - (pips.length * 14 - 4) / 2;
+    for (const color of pips) {
+      el("rect", { x: px, y: y0 + U.lay.pips, width: 10, height: 10, fill: color }, U.conf);
+      px += 14;
     }
   }
 }
@@ -396,13 +411,13 @@ function renderLinks() {
 }
 function renderHud() {
   const m = S.meta;
-  readout.CODE.textContent = m.code || "----";
+  fit(readout.CODE, String(m.code || "----"), 104);
   readout.FILE.textContent = "MAGI_SYS";
-  readout.EXTENTION.textContent = m.input_chars != null ? String(m.input_chars) : "----";
+  fit(readout.EXTENTION, m.input_chars != null ? String(m.input_chars) : "----", 104);
   readout.EX_MODE.textContent = m.web ? "ON" : "OFF";
   readout.PRIORITY.textContent = m.require === "unanimous" ? "AAA" : "AA";
-  readout.MODE.textContent = (m.mode || "----").toUpperCase();
-  readout.MODEL.textContent = (m.model || "----").toUpperCase().slice(0, 14);
+  fit(readout.MODE, (m.mode || "----").toUpperCase(), 104);
+  fit(readout.MODEL, clip((m.model || "----").toUpperCase(), 10), 104);
   modeTag.textContent = m.mode ? `MODE: ${m.mode.toUpperCase()}   ${m.require === "unanimous" ? "· UNANIMITY REQUIRED" : "· MAJORITY RULE"}` : "";
   for (const a of Object.keys(voteRows)) {
     const r = voteRows[a], v = S.verdict[a];
@@ -422,19 +437,19 @@ function renderHud() {
     resultBox.setAttribute("class", c.verdict);
     resultKanji.textContent = k;
     resultKanji.setAttribute("font-size", k.length > 2 ? 44 : 64);
-    resultEn.textContent = en;
-    consensusLabel.textContent = c.label;
-    confLabel.textContent = `CONFIDENCE ${Math.round(c.confidence * 100)}%` + (c.veto.length ? "  ·  拒否権 VETO" : "");
+    fit(resultEn, en, 232);
+    fit(consensusLabel, c.label, 244);
+    fit(confLabel, `CONFIDENCE ${Math.round(c.confidence * 100)}%` + (c.veto.length ? "  ·  拒否権 VETO" : ""), 244);
     const votes = Object.values(c.votes);
     tally.textContent = `承認 ${votes.filter(v => v === "approve").length}  条件 ${votes.filter(v => v === "conditional").length}  否定 ${votes.filter(v => v === "reject").length}`;
   } else if (running) {
     resultKanji.textContent = "審議中"; resultKanji.setAttribute("font-size", 52);
-    resultKanji.classList.add("flash"); resultEn.textContent = "UNDER DELIBERATION";
+    resultKanji.classList.add("flash"); fit(resultEn, "UNDER DELIBERATION", 232);
   } else if (Object.values(S.state).some(s => s === "success")) {
     resultKanji.textContent = "集計中"; resultKanji.setAttribute("font-size", 52);
-    resultKanji.classList.add("flash"); resultEn.textContent = "TALLYING";
+    resultKanji.classList.add("flash"); fit(resultEn, "TALLYING", 232);
   } else {
-    resultKanji.textContent = "----"; resultKanji.setAttribute("font-size", 64); resultEn.textContent = "";
+    resultKanji.textContent = "----"; resultKanji.setAttribute("font-size", 64); fit(resultEn, "", 232);
   }
   // findings list
   findingRows.replaceChildren();
