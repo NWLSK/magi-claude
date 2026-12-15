@@ -266,7 +266,7 @@ class TestDemo:
     ) -> None:
         import magi_console
 
-        monkeypatch.setattr(magi_console.time, "sleep", lambda _s: None)
+        monkeypatch.setattr("magi_console.time.sleep", lambda _s: None)
         url = magi_console.run_demo(str(tmp_path), open_browser=False)
         assert url is not None
         page = (tmp_path / REPLAY_FILENAME).read_text(encoding="utf-8")
