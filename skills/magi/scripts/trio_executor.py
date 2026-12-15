@@ -26,6 +26,7 @@ import asyncio
 import json
 import os
 import sys
+import time
 from abc import ABC, abstractmethod
 from collections.abc import Callable, Mapping
 from typing import Any
@@ -43,6 +44,73 @@ from verdict_markers import (
     AgentIdentityError,
     EchoedExampleRejected,
 )
+
+#: Line limit for the streamed transport: a ``result`` line carries the whole answer.
+_STREAM_LINE_LIMIT: int = 64 * 1024 * 1024
+
+#: Fewest seconds between two reports of the same streamed activity for one mage.
+#: Text and thinking arrive as many small deltas; tool calls are always reported.
+_ACTIVITY_INTERVAL: float = 0.2
+
+
+class StreamActivity:
+    """Turns one mage's ``stream-json`` lines into activity reports.
+
+    Each report is ``(kind, detail)``: ``think`` (thinking), ``write`` (answer
+    text), ``tool`` (a tool call; ``detail`` is the tool's name) or ``tool_result``
+    (a tool answered). Repeated ``think``/``write`` reports are throttled.
+
+    The ``result`` line, the last one, is kept: it is the same envelope
+    ``--output-format json`` prints, so it is what the parser reads.
+    """
+
+    def __init__(self, report: Callable[[str, str], None]) -> None:
+        self._report = report
+        self._last: dict[str, float] = {}
+        self.result_line: bytes | None = None
+
+    def _emit(self, kind: str, detail: str = "", throttle: bool = False) -> None:
+        now = time.monotonic()
+        if throttle and now - self._last.get(kind, 0.0) < _ACTIVITY_INTERVAL:
+            return
+        self._last[kind] = now
+        try:
+            self._report(kind, detail)
+        except Exception:  # noqa: BLE001 -- activity is display only
+            pass
+
+    def feed(self, line: bytes) -> None:
+        """Read one line of the stream; ignore anything that is not an event."""
+        try:
+            event = json.loads(line)
+        except (ValueError, UnicodeDecodeError):
+            return
+        if not isinstance(event, dict):
+            return
+        kind = event.get("type")
+        if kind == "result":
+            self.result_line = line.strip()
+        elif kind == "stream_event":
+            inner = event.get("event") or {}
+            if inner.get("type") == "content_block_start":
+                block = inner.get("content_block") or {}
+                if block.get("type") in ("tool_use", "server_tool_use"):
+                    self._emit("tool", str(block.get("name", "")))
+                elif block.get("type") == "thinking":
+                    self._emit("think", throttle=True)
+            elif inner.get("type") == "content_block_delta":
+                delta = (inner.get("delta") or {}).get("type")
+                if delta == "thinking_delta":
+                    self._emit("think", throttle=True)
+                elif delta == "text_delta":
+                    self._emit("write", throttle=True)
+        elif kind == "user":
+            content = (event.get("message") or {}).get("content")
+            if isinstance(content, list) and any(
+                isinstance(c, dict) and c.get("type") == "tool_result" for c in content
+            ):
+                self._emit("tool_result")
+
 
 #: Rejection message for an out-of-range ``max_attempts``. Named once so the
 #: up-front check in :meth:`ClaudeTrio.run_trio` and the guard on
@@ -239,6 +307,7 @@ class ClaudeTrio(TrioExecutor):
             Callable[[str, ValidationError | json.JSONDecodeError], None] | None
         ) = None,
         tools: tuple[str, ...] = (),
+        on_activity: Callable[[str, str, str], None] | None = None,
     ) -> None:
         """Store the retry-prompt builder.
 
@@ -258,7 +327,13 @@ class ClaudeTrio(TrioExecutor):
                 that is precisely the drift the counter exists to surface.
                 Injected for the same reason as the builder -- the recorder
                 lives in ``run_magi``, which imports this module.
+            on_activity: Called with ``(agent_name, kind, detail)`` while a mage
+                works (see :class:`StreamActivity`). When set, the mages run with
+                ``--output-format stream-json`` and the final ``result`` line, the
+                same envelope ``json`` prints, is what gets parsed. ``None``, the
+                default, keeps the plain ``json`` transport.
         """
+        self._on_activity = on_activity
         self._build_retry_prompt = build_retry_prompt
         self._on_extraction_failure = on_extraction_failure
         self._tools = tuple(tools)
@@ -281,6 +356,49 @@ class ClaudeTrio(TrioExecutor):
             return []
         joined = ",".join(self._tools)
         return ["--tools", joined, "--allowedTools", joined]
+
+    async def _communicate_streaming(
+        self,
+        proc: asyncio.subprocess.Process,
+        data: bytes,
+        agent_name: str,
+        err_chunks: list[bytes],
+    ) -> tuple[bytes, bytes]:
+        """Feed stdin, read the event stream line by line, return (stdout, stderr).
+
+        ``stdout`` is the stream's ``result`` line when there is one -- the same
+        envelope ``--output-format json`` prints -- else everything read, so a
+        broken stream fails in the parser exactly as a broken envelope would.
+        stderr is read concurrently into *err_chunks*, so a timeout can still
+        report what was read before it.
+        """
+        assert proc.stdin is not None and proc.stdout is not None and proc.stderr is not None
+        on_activity = self._on_activity
+        activity = StreamActivity(
+            lambda kind, detail: on_activity(agent_name, kind, detail) if on_activity else None
+        )
+        stderr_stream = proc.stderr
+
+        async def read_stderr() -> None:
+            while chunk := await stderr_stream.read(65536):
+                err_chunks.append(chunk)
+
+        err_task = asyncio.create_task(read_stderr())
+        try:
+            proc.stdin.write(data)
+            await proc.stdin.drain()
+            proc.stdin.close()
+            lines: list[bytes] = []
+            while line := await proc.stdout.readline():
+                lines.append(line)
+                activity.feed(line)
+            await proc.wait()
+            await err_task
+        finally:
+            if not err_task.done():
+                err_task.cancel()
+        stdout = activity.result_line if activity.result_line is not None else b"".join(lines)
+        return stdout, b"".join(err_chunks)
 
     def _retry_prompt(self, prompt: str, error: ValidationError | json.JSONDecodeError) -> str:
         """Return the ORIGINAL prompt with cause-specific feedback appended.
@@ -519,11 +637,14 @@ class ClaudeTrio(TrioExecutor):
             RuntimeError: If the subprocess exits with a non-zero code.
         """
         model_id = resolve_model(model)
+        streaming = self._on_activity is not None
+        output_format = ["stream-json", "--verbose"] if streaming else ["json"]
+        extra: dict[str, Any] = {"limit": _STREAM_LINE_LIMIT} if streaming else {}
         proc = await asyncio.create_subprocess_exec(
             "claude",
             "-p",
             "--output-format",
-            "json",
+            *output_format,
             *self._tool_flags(),
             "--model",
             model_id,
@@ -533,13 +654,23 @@ class ClaudeTrio(TrioExecutor):
             stdin=asyncio.subprocess.PIPE,
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
+            **extra,
         )
+        err_chunks: list[bytes] = []
         try:
-            stdout, stderr = await asyncio.wait_for(
-                proc.communicate(input=prompt.encode("utf-8")), timeout=timeout
-            )
+            if streaming:
+                stdout, stderr = await asyncio.wait_for(
+                    self._communicate_streaming(
+                        proc, prompt.encode("utf-8"), agent_name, err_chunks
+                    ),
+                    timeout=timeout,
+                )
+            else:
+                stdout, stderr = await asyncio.wait_for(
+                    proc.communicate(input=prompt.encode("utf-8")), timeout=timeout
+                )
         except asyncio.TimeoutError:
-            stderr_buffered = await _reap_and_drain_stderr(proc)
+            stderr_buffered = b"".join(err_chunks) + await _reap_and_drain_stderr(proc)
             try:
                 _write_stderr_log(output_dir, agent_name, stderr_buffered)
             except OSError as log_exc:

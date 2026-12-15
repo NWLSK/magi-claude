@@ -58,7 +58,33 @@
   .link .label { font-size: 17px; }
   .link.concur .label { fill: var(--grn); } .link.partial .label { fill: var(--amb); }
   .link.dissent .label { fill: var(--red); } .link.severed .label { fill: #777; }
-  .pulse { fill: var(--org); }
+  .link.isolated .core { stroke: #3a1c04; }
+
+  /* hex cells inside the units: they light up with the mage's real activity */
+  .cell { fill: #fff; fill-opacity: 0; stroke: #000; stroke-opacity: .16; stroke-width: 1;
+          transition: fill-opacity 1.1s ease-out; }
+  .unit.pending .cell { stroke: var(--org); stroke-opacity: .12; }
+  .cell.lit { fill-opacity: .6; transition: none; }
+  .act { font-size: 15px; }
+
+  /* conduits: each unit hands its vote to the MAGI seal during the tally */
+  .conduit { stroke: #3a1c04; stroke-width: 10; }
+  .conduit.sending { stroke: #fff; filter: drop-shadow(0 0 6px #fff); }
+  .seal { transition: fill .2s; }
+  .seal.tallying { animation: flash .35s steps(2) infinite; }
+  .unit.sending .frame { stroke: #fff; stroke-width: 4; }
+
+  /* findings list (HTML inside the SVG, so it wraps and scrolls) */
+  .findings { width: 100%; height: 100%; overflow-y: auto; font: 700 15px/1.3 "Courier New", monospace;
+              -webkit-mask-image: linear-gradient(#000 88%, transparent); mask-image: linear-gradient(#000 88%, transparent);
+              padding-bottom: 28px; box-sizing: border-box;
+              color: var(--org); scrollbar-width: thin; scrollbar-color: var(--org-dim) transparent; }
+  .findings .f { border-left: 4px solid currentColor; padding: 2px 0 2px 7px; margin: 0 4px 8px 0; cursor: pointer; }
+  .findings .f:hover { background: rgba(255,138,28,.12); }
+  .findings .f .who { font-size: 12px; letter-spacing: .05em; opacity: .8; }
+  .findings .f.critical { color: var(--red); } .findings .f.warning { color: var(--amb); }
+  .findings .f.info { color: var(--cyn); }
+  .findings .empty { opacity: .8; font-weight: 700; }
 
   /* panels */
   .panel { fill: #000; stroke: var(--org); stroke-width: 3; }
@@ -143,6 +169,14 @@ function txt(parent, x, y, s, cls, size, opts) {
   return t;
 }
 const pts = a => a.map(p => p.join(",")).join(" ");
+function insidePoly(poly, x, y) {
+  let c = false;
+  for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+    const [xi, yi] = poly[i], [xj, yj] = poly[j];
+    if ((yi > y) !== (yj > y) && x < (xj - xi) * (y - yi) / (yj - yi) + xi) c = !c;
+  }
+  return c;
+}
 // Set a text and squeeze it, if needed, to fit maxW (it never grows).
 function fit(t, s, maxW) {
   t.textContent = s;
@@ -223,7 +257,16 @@ const S = {
   meta: {}, mode: "", agents: ["caspar", "melchior", "balthasar"],
   state: {}, start: {}, end: {}, verdict: {}, consensus: null,
   clockOffset: null, nowT: 0, replay: Array.isArray(REPLAY), ended: false, log: [],
+  act: {}, tallying: false, deferred: [],
 };
+const ACT_TEXT = {
+  think: () => "思考  THINKING",
+  write: () => "記述  WRITING",
+  tool: d => `◆ ${d || "TOOL"}`,
+  tool_result: () => "受信  TOOL RESULT",
+};
+const ACT_COLOR = { think: "#ffe7c2", write: "#ffffff", tool: "#59d6ff", tool_result: "#39f0a0" };
+const TALLY_MS = 2600;
 for (const a of Object.keys(UNITS)) S.state[a] = "pending";
 
 function eventNow() {
@@ -253,7 +296,14 @@ txt(chrome, 800, 66, "MAGI SYSTEM  —  DELIBERATION MONITOR", "serif", 30, { an
 const modeTag = txt(chrome, 800, 112, "", "mono", 17, { anchor: "middle" });
 const liveTag = txt(chrome, 1280, 112, "● LINK", "mono", 17, { anchor: "end" });
 // center seal
-txt(chrome, 800, 580, "MAGI", "serif", 64, { anchor: "middle", len: 170 });
+const CONDUITS = {
+  balthasar: [[800, 461], [800, 518]],
+  caspar:    [[681, 562], [716, 562]],
+  melchior:  [[919, 562], [884, 562]],
+};
+for (const [a, [[x1, y1], [x2, y2]]] of Object.entries(CONDUITS))
+  CONDUITS[a].el = el("line", { class: "conduit", x1, y1, x2, y2 }, chrome);
+const seal = txt(chrome, 800, 580, "MAGI", "serif seal", 64, { anchor: "middle", len: 170 });
 
 // readout (left column)
 const hud = $("hud");
@@ -275,7 +325,6 @@ const voteRows = {};
   voteRows[a] = { chip, word };
 });
 const tally = txt(hud, 56, 650, "", "mono", 18);
-const tallyBar = el("g", {}, hud);
 
 // resolution box (right column)
 const resultBox = el("g", { id: "resultBox" }, hud);
@@ -286,7 +335,10 @@ const consensusLabel = txt(hud, 1435, 316, "", "serif", 22, { anchor: "middle" }
 const confLabel = txt(hud, 1435, 348, "", "mono", 17, { anchor: "middle" });
 frame(1310, 400, 250, 330, hud, "panel-thin");
 txt(hud, 1326, 428, "FINDINGS  所見", "serif", 22);
-const findingRows = el("g", {}, hud);
+const findingsFO = el("foreignObject", { x: 1320, y: 442, width: 234, height: 280 }, hud);
+const findingsBox = document.createElement("div");
+findingsBox.className = "findings";
+findingsFO.appendChild(findingsBox);
 
 // ---------------------------------------------------------------- links
 const linkLayer = $("links");
@@ -296,9 +348,8 @@ for (const L of LINKS) {
   const len = Math.hypot(qx - px, qy - py), nx = -(qy - py) / len * L.w / 2, ny = (qx - px) / len * L.w / 2;
   el("polygon", { class: "chan", points: pts([[px+nx,py+ny],[qx+nx,qy+ny],[qx-nx,qy-ny],[px-nx,py-ny]]) }, g);
   el("line", { class: "core", x1: px, y1: py, x2: qx, y2: qy }, g);
-  L.pulses = el("g", {}, g);
   L.label = txt(g, L.lab[0], L.lab[1], "", "serif link-label label", 17, { anchor: L.anchor });
-  L.g = g; L.len = len; L.particles = [];
+  L.g = g; L.len = len;
 }
 
 // ---------------------------------------------------------------- units
@@ -313,6 +364,17 @@ for (const [name, U] of Object.entries(UNITS)) {
   const outer = offsetPolygon(U.poly, 8);
   el("polygon", { class: "frame", points: pts(outer) }, g);
   el("polygon", { class: "body", points: pts(U.poly) }, g);
+  // hex cells, pointy-top, kept where the whole cell is inside the unit
+  const R = 15, HW = Math.sqrt(3) * R, cells = el("g", {}, g);
+  U.cells = [];
+  for (let row = 0, cy0 = y0 + R; cy0 < y1; row++, cy0 += 1.5 * R) {
+    for (let cx0 = x0 + HW / 2 + (row % 2 ? HW / 2 : 0); cx0 < x1; cx0 += HW) {
+      const hex = [0, 1, 2, 3, 4, 5].map(k => [cx0 + R * Math.cos(Math.PI / 3 * k - Math.PI / 2),
+                                               cy0 + R * Math.sin(Math.PI / 3 * k - Math.PI / 2)]);
+      if (!hex.every(([hx, hy]) => insidePoly(U.poly, hx, hy))) continue;
+      U.cells.push({ x: cx0, y: cy0, n: el("polygon", { class: "cell", points: pts(hex) }, cells) });
+    }
+  }
   const scan = el("rect", { class: "scan", x: x0, y: y0, width: x1 - x0, height: 46,
                             "clip-path": `url(#${clipId})` }, g);
   el("animate", { attributeName: "y", from: y0 - 46, to: y1, dur: "1.4s", repeatCount: "indefinite" }, scan);
@@ -322,6 +384,7 @@ for (const [name, U] of Object.entries(UNITS)) {
   U.timer = txt(g, x0 + L.col + 2, y0 + 84, "", "mono", 16);
   U.big = txt(g, cx, y0 + L.big, "待機", "serif", 82, { anchor: "middle" });
   U.en = txt(g, cx, y0 + L.en, "STANDBY", "mono", 18, { anchor: "middle" });
+  U.act = txt(g, cx, y0 + L.pips + 10, "", "mono act", 15, { anchor: "middle" });
   U.conf = el("g", {}, g);
   U.g = g;
   g.addEventListener("click", () => showDetail(name));
@@ -369,6 +432,10 @@ function renderUnit(a) {
   U.big.setAttribute("font-size", kanji.length > 2 ? 70 : 82);
   U.en.textContent = en;
   U.role.textContent = (ROLES[S.mode === "general" ? "general" : "other"])[a] || "";
+  const act = S.act[a], working = ["running", "retrying", "rotating"].includes(S.state[a]);
+  U.act.textContent = !v && working && act
+    ? [ACT_TEXT[act.kind] ? ACT_TEXT[act.kind](act.detail) : "", act.tools ? `TOOLS ×${act.tools}` : ""].filter(Boolean).join("   ·   ")
+    : "";
   // confidence bar + finding pips once a verdict is in
   U.conf.replaceChildren();
   if (v) {
@@ -398,7 +465,7 @@ function linkState(L) {
   }
   if ([A, B].some(x => ["running", "retrying", "rotating"].includes(S.state[x])))
     return ["isolated", "隔離  ISOLATED"];
-  if ([A, B].every(x => S.state[x] === "success")) return ["isolated", "集計待  AWAIT TALLY"];
+  if ([A, B].every(x => S.state[x] === "success")) return ["isolated", "隔離  ISOLATED"];
   return ["idle", "待機  IDLE"];
 }
 function renderLinks() {
@@ -442,18 +509,23 @@ function renderHud() {
     fit(confLabel, `CONFIDENCE ${Math.round(c.confidence * 100)}%` + (c.veto.length ? "  ·  拒否権 VETO" : ""), 244);
     const votes = Object.values(c.votes);
     tally.textContent = `承認 ${votes.filter(v => v === "approve").length}  条件 ${votes.filter(v => v === "conditional").length}  否定 ${votes.filter(v => v === "reject").length}`;
+  } else if (S.tallying) {
+    resultKanji.textContent = "集計中"; resultKanji.setAttribute("font-size", 52);
+    resultKanji.classList.add("flash"); fit(resultEn, "TALLYING VOTES", 232);
   } else if (running) {
     resultKanji.textContent = "審議中"; resultKanji.setAttribute("font-size", 52);
     resultKanji.classList.add("flash"); fit(resultEn, "UNDER DELIBERATION", 232);
   } else if (Object.values(S.state).some(s => s === "success")) {
-    resultKanji.textContent = "集計中"; resultKanji.setAttribute("font-size", 52);
-    resultKanji.classList.add("flash"); fit(resultEn, "TALLYING", 232);
+    resultKanji.textContent = "待機中"; resultKanji.setAttribute("font-size", 52);
+    fit(resultEn, "AWAITING ALL VOTES", 232);
   } else {
     resultKanji.textContent = "----"; resultKanji.setAttribute("font-size", 64); fit(resultEn, "", 232);
   }
-  // findings list
-  findingRows.replaceChildren();
-  let y = 466;
+  renderFindings();
+}
+// Every finding in full, worst first; click one to open its mage.
+let findingsKey = "";
+function renderFindings() {
   const all = [];
   for (const a of ["melchior", "balthasar", "caspar"]) {
     const v = S.verdict[a]; if (!v) continue;
@@ -461,15 +533,24 @@ function renderHud() {
   }
   const order = { critical: 0, warning: 1, info: 2 };
   all.sort((p, q) => (order[p.severity] ?? 3) - (order[q.severity] ?? 3));
-  for (const f of all.slice(0, 10)) {
-    const col = { critical: "var(--red)", warning: "var(--amb)", info: "var(--cyn)" }[f.severity] || "var(--org)";
-    el("rect", { x: 1326, y: y - 11, width: 10, height: 10 }, findingRows).style.fill = col;
-    const t = txt(findingRows, 1344, y, `${f.a.slice(0, 3).toUpperCase()} ${f.title}`, "mono", 13);
-    t.style.fill = col;
-    if (f.title.length > 22) t.textContent = `${f.a.slice(0, 3).toUpperCase()} ${f.title.slice(0, 21)}…`;
-    y += 26;
+  const key = JSON.stringify(all) + !!S.consensus;
+  if (key === findingsKey) return;          // keep the scroll position between renders
+  findingsKey = key;
+  findingsBox.replaceChildren();
+  if (!all.length) {
+    const e = document.createElement("div"); e.className = "empty";
+    e.textContent = S.consensus ? "NONE REPORTED" : "AWAITING DATA";
+    findingsBox.appendChild(e); return;
   }
-  if (!all.length) txt(findingRows, 1326, 466, S.consensus ? "NONE REPORTED" : "AWAITING DATA", "mono", 14);
+  for (const f of all) {
+    const d = document.createElement("div"); d.className = "f " + f.severity;
+    const who = document.createElement("div"); who.className = "who";
+    who.textContent = `${tag(f.a)} · ${String(f.severity).toUpperCase()}`;
+    const title = document.createElement("div"); title.textContent = f.title;
+    d.append(who, title);
+    d.addEventListener("click", () => showDetail(f.a));
+    findingsBox.appendChild(d);
+  }
 }
 function render() {
   for (const a of Object.keys(UNITS)) renderUnit(a);
@@ -486,25 +567,62 @@ function tick() {
     const end = S.end[a] != null ? S.end[a] : now;
     U.timer.textContent = fmtT(Math.max(0, end - st));
   }
-  for (const L of LINKS) {
-    const active = L.state === "isolated" || L.state === "concur" || L.state === "partial" || L.state === "dissent";
-    if (active && Math.random() < (L.state === "isolated" ? 0.04 : 0.08))
-      L.particles.push({ s: 0, dir: Math.random() < 0.5 ? 1 : -1, v: 0.008 + Math.random() * 0.01,
-                         n: el("rect", { class: "pulse", width: 12, height: 12, x: -20, y: -20 }, L.pulses) });
-    const fill = { concur: "var(--grn)", partial: "var(--amb)", dissent: "var(--red)" }[L.state] || "var(--org)";
-    L.particles = L.particles.filter(p => {
-      p.s += p.v;
-      if (p.s >= 1 || !active) { p.n.remove(); return false; }
-      // dissent pulses turn back at the middle: the two sides never meet
-      const d = L.state === "dissent" ? (p.s < 0.5 ? p.s : 1 - p.s) : p.s;
-      const g = p.dir > 0 ? d : 1 - d;
-      const x = L.p[0] + (L.q[0] - L.p[0]) * g, y = L.p[1] + (L.q[1] - L.p[1]) * g;
-      p.n.setAttribute("x", x - 6); p.n.setAttribute("y", y - 6); p.n.style.fill = fill;
-      p.n.setAttribute("opacity", L.state === "isolated" ? 0.45 : 0.95);
-      return true;
-    });
-  }
   requestAnimationFrame(tick);
+}
+
+// ---------------------------------------------------------------- activity
+// Light a cluster of hex cells in a unit: a small one for thinking/writing, a
+// larger one for a tool call. Cells fade out on their own (CSS transition).
+function lightCells(a, kind) {
+  const U = UNITS[a]; if (!U || !U.cells.length) return;
+  const seed = U.cells[Math.floor(Math.random() * U.cells.length)];
+  const radius = kind === "tool" ? 70 : kind === "tool_result" ? 50 : 30;
+  const color = ACT_COLOR[kind] || "#fff";
+  for (const c of U.cells) {
+    if (Math.hypot(c.x - seed.x, c.y - seed.y) > radius || Math.random() < 0.25) continue;
+    c.n.style.fill = color;
+    c.n.classList.add("lit");
+    setTimeout(() => c.n.classList.remove("lit"), 90);
+  }
+}
+
+// The tally: each unit hands its vote to the seal in turn, then the resolution.
+function runTally(ev) {
+  S.tallying = true;
+  seal.classList.add("tallying");
+  const order = ["melchior", "balthasar", "caspar"].filter(a => S.verdict[a]);
+  log(`集計開始  TALLY — ${order.length} VOTES SENT TO MAGI`, "");
+  order.forEach((a, i) => {
+    setTimeout(() => {
+      UNITS[a].g.classList.add("sending"); CONDUITS[a].el.classList.add("sending");
+      setTimeout(() => { UNITS[a].g.classList.remove("sending"); CONDUITS[a].el.classList.remove("sending"); }, 500);
+    }, 250 + i * 600);
+  });
+  render();
+  setTimeout(() => {
+    seal.classList.remove("tallying");
+    S.tallying = false;
+    resolve(ev);
+    const later = S.deferred; S.deferred = [];
+    later.forEach(apply);
+  }, TALLY_MS);
+}
+function resolve(ev) {
+  S.consensus = ev.consensus;
+  const c = ev.consensus, [k, en] = RESULT_TEXT[c.verdict] || ["?", ""];
+  log(`決議  RESOLUTION: ${k} ${en} — ${c.label}`, c.verdict === "reject" ? "bad" : c.verdict === "conditional" ? "warn" : "good");
+  bannerKanji.textContent = k;
+  bannerKanji.setAttribute("font-size", k.length > 2 ? 130 : 170);
+  bannerEn.textContent = `${en}   ·   ${c.label}`;
+  banner.setAttribute("class", c.verdict);
+  setTimeout(() => banner.classList.add("show"), 300);
+  setTimeout(() => banner.classList.remove("show"), 5800);
+  render();
+}
+function logVote(v) {
+  const [k, en] = STATE_TEXT[v.verdict] || ["?", v.verdict];
+  log(`${tag(v.agent).padEnd(12)} >> 投票 VOTE: ${k} ${en} (${Math.round(v.confidence * 100)}%)`,
+      v.verdict === "reject" ? "bad" : v.verdict === "conditional" ? "warn" : "good");
 }
 
 // ---------------------------------------------------------------- events
@@ -517,6 +635,7 @@ const STATE_LOG = {
   failed:   ["障害  FAULT — EXCLUDED FROM VOTE", "bad"],
 };
 function apply(ev) {
+  if (S.tallying && ev.type !== "activity") { S.deferred.push(ev); return; }
   S.nowT = Math.max(S.nowT, ev.t || 0);
   if (!S.replay && S.clockOffset === null) S.clockOffset = performance.now() / 1000 - (ev.t || 0);
   switch (ev.type) {
@@ -527,9 +646,10 @@ function apply(ev) {
       break;
     case "state": {
       const a = ev.agent;
-      if (ev.state === "running" && S.verdict[a]) {   // a new round (segmented runs)
-        S.verdict = {}; S.consensus = null; S.start = {}; S.end = {};
+      if (ev.state === "running" && S.consensus) {   // a new round (segmented runs)
+        S.verdict = {}; S.consensus = null; S.start = {}; S.end = {}; S.act = {};
       }
+      if (ev.state === "retrying") delete S.verdict[a];
       if (ev.state === "running" && S.start[a] == null) S.start[a] = ev.t;
       if (["success", "failed", "timeout"].includes(ev.state)) S.end[a] = ev.t;
       if (ev.state === "running" || ev.state === "retrying" || ev.state === "rotating") delete S.end[a];
@@ -541,24 +661,32 @@ function apply(ev) {
     case "log":
       log(ev.text, ev.level === "warn" ? "warn" : ev.level === "error" ? "bad" : "");
       break;
+    case "activity": {
+      const a = ev.agent, cur = S.act[a] || { tools: 0 };
+      if (ev.kind === "tool") cur.tools += 1;
+      // a tool call stays on the status line for a moment, over the thinking
+      const toolShown = cur.kind === "tool" && performance.now() - (cur.at || 0) < 2500;
+      if (!(toolShown && (ev.kind === "think" || ev.kind === "write"))) {
+        cur.kind = ev.kind; cur.detail = ev.detail; cur.at = performance.now();
+      }
+      S.act[a] = cur;
+      lightCells(a, ev.kind);
+      if (ev.kind === "tool") log(`${tag(a).padEnd(12)} >> 道具  TOOL CALL: ${ev.detail || "?"}`);
+      renderUnit(a);
+      return;                                      // cheap path: only this unit changes
+    }
+    case "vote":
+      S.verdict[ev.agent] = ev;
+      logVote(ev);
+      break;
     case "verdict": {
       for (const v of ev.agents) {
+        if (!S.verdict[v.agent]) logVote(v);       // votes the console had not seen yet
         S.verdict[v.agent] = v;
-        const [k, en] = STATE_TEXT[v.verdict] || ["?", v.verdict];
-        log(`${tag(v.agent).padEnd(12)} >> 投票 VOTE: ${k} ${en} (${Math.round(v.confidence * 100)}%)`,
-            v.verdict === "reject" ? "bad" : v.verdict === "conditional" ? "warn" : "good");
       }
       for (const f of ev.failed || []) log(`${tag(f).padEnd(12)} >> 棄権  ABSTAINED`, "bad");
-      S.consensus = ev.consensus;
-      const c = ev.consensus, [k, en] = RESULT_TEXT[c.verdict] || ["?", ""];
-      log(`決議  RESOLUTION: ${k} ${en} — ${c.label}`, c.verdict === "reject" ? "bad" : c.verdict === "conditional" ? "warn" : "good");
-      bannerKanji.textContent = k;
-      bannerKanji.setAttribute("font-size", k.length > 2 ? 130 : 170);
-      bannerEn.textContent = `${en}   ·   ${c.label}`;
-      banner.setAttribute("class", c.verdict);
-      setTimeout(() => banner.classList.add("show"), 900);
-      setTimeout(() => banner.classList.remove("show"), 6500);
-      break;
+      runTally(ev);
+      return;
     }
     case "end":
       S.ended = true;
@@ -606,9 +734,14 @@ function playReplay(events) {
     const ev = events[i++];
     apply(ev);
     const next = events[i];
-    // real gaps are minutes long; replay them compressed
-    const gap = next ? Math.min(Math.max((next.t - ev.t) * 0.25, 0.25), 1.4) : 0;
-    if (next) setTimeout(step, (next.type === "verdict" ? 1.6 : gap) * 1000);
+    if (!next) return;
+    // real runs last minutes: replay at 10x, no gap longer than 1.4 s; activity
+    // keeps its own pace, everything else gets at least 0.25 s to be seen
+    let gap = Math.min((next.t - ev.t) * 0.1, 1.4);
+    if (next.type !== "activity") gap = Math.max(gap, 0.25);
+    if (next.type === "verdict") gap = 1.6;
+    if (ev.type === "verdict") gap = TALLY_MS / 1000 + 1.5;
+    setTimeout(step, gap * 1000);
   };
   step();
 }

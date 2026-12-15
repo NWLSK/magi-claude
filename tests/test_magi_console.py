@@ -266,8 +266,38 @@ class TestDemo:
     ) -> None:
         import magi_console
 
-        monkeypatch.setattr("magi_console.time.sleep", lambda _s: None)
-        url = magi_console.run_demo(str(tmp_path), open_browser=False)
+        url = magi_console.run_demo(str(tmp_path), open_browser=False, speed=1000)
         assert url is not None
         page = (tmp_path / REPLAY_FILENAME).read_text(encoding="utf-8")
         assert '"type": "verdict"' in page and '"GO WITH CAVEATS (2-1)"' in page
+        assert '"type": "activity"' in page and '"type": "vote"' in page
+
+
+class TestActivityAndVotes:
+    def test_think_and_write_are_thinned_but_tools_always_pass(self) -> None:
+        console = _console()
+        for _ in range(20):
+            console.activity("melchior", "think")
+        console.activity("melchior", "tool", "WebSearch")
+        console.activity("melchior", "tool", "WebFetch")
+        acts = [e for e in console.events() if e["type"] == "activity"]
+        assert [e["kind"] for e in acts] == ["think", "tool", "tool"]
+        assert acts[1]["detail"] == "WebSearch"
+
+    def test_observer_sends_the_vote_from_the_mages_file(self, tmp_path: Path) -> None:
+        verdict = _report()["agents"][0]
+        (tmp_path / "melchior.json").write_text(json.dumps(verdict), encoding="utf-8")
+        console = _console()
+        observe = console.observer(str(tmp_path))
+        observe("melchior", "running")
+        observe("melchior", "success")
+        observe("caspar", "success")  # no file: no vote, no error
+        kinds = [(e["type"], e.get("agent")) for e in console.events()[1:]]
+        assert kinds == [
+            ("state", "melchior"),
+            ("state", "melchior"),
+            ("vote", "melchior"),
+            ("state", "caspar"),
+        ]
+        vote = console.events()[3]
+        assert vote["verdict"] == "approve" and vote["severities"] == {"info": 1}

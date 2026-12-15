@@ -275,15 +275,25 @@ BALTHASAR·2 above, CASPER·3 and MELCHIOR·1 below, joined by data links, with 
 (提訴) and resolution (決議) panels on either side.
 
 - **Inside each unit:** its state (待機 standby, 審議中 deliberating, 再試行 retry, 回答
-  answer received, 応答無 timeout, 障害 fault), a run timer, and after the vote its verdict
-  (承認 approve in green, 条件付 conditional in amber, 否定 reject in red), its confidence
-  and its findings by severity. Click a unit to read its summary and findings.
-- **Between the units:** while they work, the links read 隔離 ISOLATED, because the mages
-  never see each other's output. After the vote each link shows how that pair voted:
-  同調 CONCUR (same verdict), 部分同調 PARTIAL (both on the approve side), 相違 DISSENT
-  (opposite sides) or 断線 SEVERED (one of them failed).
-- **Resolution:** the 決議 panel and a full-width banner show the outcome (承認, 条件付承認
-  or 否決), the consensus label and its confidence. An event log runs along the bottom.
+  answer received, 応答無 timeout, 障害 fault) and a run timer. While a mage works, the hex
+  cells inside its unit light up with what it is actually doing, read live from the
+  `claude` CLI's event stream: pale for thinking, white for writing, cyan for a tool call
+  (its name shows on the unit's status line, with a running count) and green when the tool
+  answers.
+- **Votes, as they land:** each mage's vote shows the moment its answer is validated: its
+  verdict (承認 approve in green, 条件付 conditional in amber, 否定 reject in red), its
+  confidence and its findings by severity. Click a unit to read its summary and findings.
+- **Between the units:** the mages never see each other's work, so nothing travels between
+  them: the links stay dark and read 隔離 ISOLATED. Once two votes are in, their link shows
+  how that pair voted: 同調 CONCUR (same verdict), 部分同調 PARTIAL (both on the approve
+  side), 相違 DISSENT (opposite sides) or 断線 SEVERED (one of them failed).
+- **Tally and resolution:** when all votes are in, each unit hands its vote down a conduit
+  to the MAGI seal (集計中 TALLYING), then the 決議 panel and a full-width banner show the
+  outcome (承認, 条件付承認 or 否決), the consensus label and its confidence. The counting
+  itself takes milliseconds; the tally animation lasts about two and a half seconds so the
+  step can be seen.
+- **Findings and log:** the findings panel lists every finding in full, worst first, and
+  scrolls; click one to open its mage. An event log runs along the bottom.
 
 The run also writes `magi-console.html` into the output directory. It is the same page
 with the whole run embedded, and it replays the deliberation without a server, so you can

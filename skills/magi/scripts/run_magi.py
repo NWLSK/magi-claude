@@ -1708,6 +1708,7 @@ async def run_orchestrator(
     max_attempts: int = DEFAULT_MAX_ATTEMPTS,
     tools: tuple[str, ...] = (),
     observer: Callable[[str, str], None] | None = None,
+    activity: Callable[[str, str, str], None] | None = None,
 ) -> dict[str, Any]:
     """Run all three agents concurrently and synthesize results.
 
@@ -1737,6 +1738,12 @@ async def run_orchestrator(
             instead.
         tools: Built-in tools granted to each mage on the Claude path (e.g.
             ``WEB_TOOLS``). Empty by default; ignored when *executor* is given.
+        observer: Called with ``(agent, state)`` on every state change, like
+            the status tree. Its exceptions are swallowed: it is display only.
+        activity: Called with ``(agent, kind, detail)`` while a mage works
+            (thinking, writing, a tool call); passed to the :class:`ClaudeTrio`
+            built here, which then streams the mages' output. Ignored when
+            *executor* is given.
 
     Returns:
         Report dict with 'agents', 'consensus', and optionally
@@ -1820,6 +1827,7 @@ async def run_orchestrator(
                 extraction_failures, name, err
             ),
             tools=tools,
+            on_activity=activity,
         )
     )
 
@@ -2472,7 +2480,8 @@ def main() -> None:
                 show_status=args.show_status,
                 max_attempts=args.max_attempts,
                 tools=WEB_TOOLS if args.web else (),
-                observer=console.state if console is not None else None,
+                observer=console.observer(output_dir) if console is not None else None,
+                activity=console.activity if console is not None else None,
             )
         )
     except BaseException as exc:

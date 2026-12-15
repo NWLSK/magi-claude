@@ -24,12 +24,13 @@ from __future__ import annotations
 
 import json
 import os
+import random
 import sys
 import threading
 import time
 import webbrowser
 from collections import Counter
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
@@ -42,6 +43,10 @@ REPLAY_MARKER: str = "/*__MAGI_REPLAY__*/null"
 
 #: File name of the replay written into the output directory.
 REPLAY_FILENAME: str = "magi-console.html"
+
+#: Fewest seconds between two think/write activity events for one mage. Tool
+#: calls always go through. Keeps a long run's event log (and replay) small.
+_ACTIVITY_INTERVAL: float = 0.25
 
 #: Seconds the server stays up after the verdict, so an open page receives it.
 DEFAULT_LINGER: float = 3.0
@@ -205,6 +210,7 @@ class MagiConsole:
         self._thread: threading.Thread | None = None
         self._linger = linger
         self._viewers = 0
+        self._last_activity: dict[str, float] = {}
         self.url: str | None = None
         if open_browser is None:
             open_browser = os.environ.get(ENV_NO_BROWSER, "").strip() == ""
@@ -243,6 +249,57 @@ class MagiConsole:
             self._push({"type": "log", "text": _clip(text, 200), "level": level})
         except Exception:  # noqa: BLE001
             self._broken = True
+
+    def activity(self, agent: str, kind: str, detail: str = "") -> None:
+        """Record that ``agent`` is working: ``think``, ``write``, ``tool`` or ``tool_result``.
+
+        Thinking and writing are thinned to one event per mage every
+        ``_ACTIVITY_INTERVAL`` seconds; tool calls and results always go through.
+        """
+        if self._broken:
+            return
+        try:
+            now = time.monotonic()
+            if kind in ("think", "write"):
+                if now - self._last_activity.get(agent, 0.0) < _ACTIVITY_INTERVAL:
+                    return
+            self._last_activity[agent] = now
+            self._push(
+                {"type": "activity", "agent": agent, "kind": kind, "detail": _clip(detail, 40)}
+            )
+        except Exception:  # noqa: BLE001
+            self._broken = True
+
+    def vote(self, agent: Mapping[str, Any]) -> None:
+        """Show one mage's vote as soon as its answer is validated."""
+        if self._broken:
+            return
+        try:
+            self._push({"type": "vote", **summarize_agent(agent)})
+        except Exception:  # noqa: BLE001
+            self._broken = True
+
+    def observer(self, output_dir: str) -> Callable[[str, str], None]:
+        """Return a state callback that also sends each mage's vote when it lands.
+
+        A mage reports ``success`` after its verdict was validated and written to
+        ``<output_dir>/<agent>.json``; that file is read and sent as a ``vote``.
+        Without the file (another transport), the vote arrives with the verdict.
+        """
+
+        def observe(agent: str, state: str) -> None:
+            self.state(agent, state)
+            if state != "success":
+                return
+            try:
+                with open(os.path.join(output_dir, f"{agent}.json"), encoding="utf-8") as handle:
+                    data = json.load(handle)
+            except (OSError, ValueError):
+                return
+            if isinstance(data, Mapping):
+                self.vote(data)
+
+        return observe
 
     def verdict(self, report: Mapping[str, Any]) -> None:
         """Send the mages' verdicts and the consensus to the page."""
@@ -434,12 +491,15 @@ _DEMO_PLAN: tuple[tuple[float, str, str], ...] = (
 )
 
 
-def run_demo(output_dir: str | None = None, *, open_browser: bool | None = None) -> str | None:
+def run_demo(
+    output_dir: str | None = None, *, open_browser: bool | None = None, speed: float = 1.0
+) -> str | None:
     """Play a simulated deliberation in the console; no agent runs, nothing is spent.
 
     Args:
         output_dir: Where to write the replay; ``None`` writes none.
         open_browser: As for :class:`MagiConsole`.
+        speed: Plays the timeline this many times faster (tests use a large value).
 
     Returns:
         The console's URL, or ``None`` when it could not start.
@@ -455,18 +515,37 @@ def run_demo(output_dir: str | None = None, *, open_browser: bool | None = None)
             "code": "000",
         },
         open_browser=open_browser,
-        linger=8.0,
+        linger=8.0 / speed,
     )
     url = console.start()
     if url is None:
         return None
     console.log("DEMO RUN — SIMULATED DATA, NO AGENTS LAUNCHED", "warn")
+    rng = random.Random(7)
+    working: set[str] = set()
+    votes = {a["agent"]: a for a in _DEMO_REPORT["agents"]}
     for delay, agent, state in _DEMO_PLAN:
-        time.sleep(delay)
+        # simulated work while the mages that are running think, write and call tools
+        for _ in range(max(1, round(delay / 0.15))):
+            time.sleep(0.15 / speed)
+            for busy in sorted(working):
+                roll = rng.random()
+                if roll < 0.05:
+                    console.activity(busy, "tool", rng.choice(["WebSearch", "WebFetch"]))
+                elif roll < 0.08:
+                    console.activity(busy, "tool_result")
+                elif roll < 0.55:
+                    console.activity(busy, rng.choice(["think", "think", "write"]))
         console.state(agent, state)
-    time.sleep(1.0)
+        if state in ("running", "retrying"):
+            working.add(agent)
+        else:
+            working.discard(agent)
+        if state == "success":
+            console.vote(votes[agent])
+    time.sleep(1.0 / speed)
     console.verdict(_DEMO_REPORT)
-    time.sleep(6.0)
+    time.sleep(6.0 / speed)
     console.close(output_dir)
     return url
 
