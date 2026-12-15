@@ -166,17 +166,51 @@ class TestConsole:
 
 
 class TestCli:
-    def test_console_is_off_by_default(self, monkeypatch: pytest.MonkeyPatch) -> None:
+    def test_console_is_on_by_default(self, monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.delenv("MAGI_CONSOLE", raising=False)
-        assert parse_args(["general", "x"]).console is False
-
-    def test_flag_and_env(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        monkeypatch.delenv("MAGI_CONSOLE", raising=False)
-        assert parse_args(["general", "x", "--console"]).console is True
-        monkeypatch.setenv("MAGI_CONSOLE", "1")
+        monkeypatch.delenv("CI", raising=False)
         assert env_enabled()
         assert parse_args(["general", "x"]).console is True
         assert parse_args(["general", "x", "--no-console"]).console is False
+
+    @pytest.mark.parametrize(
+        ("magi_console", "ci", "expected"),
+        [
+            ("0", None, False),
+            ("off", None, False),
+            ("1", None, True),
+            (None, "true", False),
+            (None, "false", True),
+            ("1", "true", True),
+        ],
+    )
+    def test_env_decides_the_default(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+        magi_console: str | None,
+        ci: str | None,
+        expected: bool,
+    ) -> None:
+        for name, value in (("MAGI_CONSOLE", magi_console), ("CI", ci)):
+            if value is None:
+                monkeypatch.delenv(name, raising=False)
+            else:
+                monkeypatch.setenv(name, value)
+        assert env_enabled() is expected
+        assert parse_args(["general", "x"]).console is expected
+
+    def test_flag_overrides_an_off_environment(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setenv("MAGI_CONSOLE", "0")
+        assert parse_args(["general", "x", "--console"]).console is True
+
+
+class TestLinger:
+    def test_close_does_not_wait_when_no_page_is_watching(self) -> None:
+        console = MagiConsole(AGENTS, open_browser=False, linger=5)
+        assert console.start() is not None
+        started = time.monotonic()
+        console.close(None)
+        assert time.monotonic() - started < 2
 
 
 class TestOrchestratorObserver:

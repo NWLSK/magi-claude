@@ -325,18 +325,18 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         dest="console",
         action="store_true",
         help=(
-            "Open the MAGI deliberation console: a live graphic page on localhost that "
-            "shows the three mages, their states and their votes while they work. Also "
-            "written as magi-console.html (a replay) into the output directory. "
-            "MAGI_CONSOLE=1 turns it on by default; MAGI_CONSOLE_NO_BROWSER=1 serves it "
-            "without opening a browser."
+            "Open the MAGI deliberation console (the default): a live graphic page on "
+            "localhost that shows the three mages, their states and their votes while "
+            "they work. Also written as magi-console.html (a replay) into the output "
+            "directory. MAGI_CONSOLE=0 turns it off by default, as does a CI variable; "
+            "MAGI_CONSOLE_NO_BROWSER=1 serves it without opening a browser."
         ),
     )
     parser.add_argument(
         "--no-console",
         dest="console",
         action="store_false",
-        help="Do not open the deliberation console, even when MAGI_CONSOLE=1.",
+        help="Do not open the deliberation console for this run.",
     )
     parser.add_argument(
         "--check-prompts",

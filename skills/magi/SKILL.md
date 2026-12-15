@@ -54,7 +54,7 @@ from this conversation.
 | `--require unanimous` | For actions the user describes as irreversible or high-stakes (deleting data, a production migration, a large financial or legal commitment), or when they ask for unanimity. Anything short of three plain approves becomes `HOLD -- VETO`. |
 | `--timeout <s>` | Per-agent timeout, default 900. |
 | `--output-dir <dir>` | Where the per-agent files and `magi-report.json` go. |
-| `--console` | Opens the MAGI deliberation console: a live graphic page in the browser that shows the three mages, their states, the links between them and the vote. Pass it when the user asks to see or watch the MAGI at work. `MAGI_CONSOLE=1` in the environment turns it on for every run. The run also writes `magi-console.html`, a replay, into the output directory: give the user that path when they cannot open the live page. |
+| `--no-console` | The MAGI deliberation console (a live graphic page in the browser that shows the three mages, their states, the links between them and the vote) opens by default. Pass `--no-console` only if the user asks not to see it. The run also writes `magi-console.html`, a replay, into the output directory: give the user that path when they cannot open the live page, for example in a cloud session. |
 
 The script launches the three agents in parallel, validates their output, votes and
 prints the report. A run takes a few minutes; in `general` mode with web access, launch

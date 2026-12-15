@@ -254,7 +254,7 @@ python skills/magi/scripts/run_magi.py <mode> <file_or_text> [--model opus] [--t
 | `--ollama-init` | — | Initialise the project for `magi-rs` (`magi-rs init -w <cwd>`, creates `.magi/`) and exit |
 | `--timeout` | `900` / `16820` | Per-agent timeout in seconds (`900` on the Claude path; `16820` with `--ollama`, where it also sets each mage's per-attempt budget) |
 | `--output-dir` | auto | Directory for agent outputs (default: temp dir) |
-| `--console` / `--no-console` | off (`MAGI_CONSOLE=1` turns it on) | Open the [deliberation console](#deliberation-console) in the browser while the mages work |
+| `--console` / `--no-console` | on (off with `MAGI_CONSOLE=0`, or under `CI`) | Open the [deliberation console](#deliberation-console) in the browser while the mages work |
 | `-o`, `--out` | — | Redirect the human-readable verdict report to a file (suppressing it on stdout); on a write failure it warns and falls back to stdout so the verdict is never lost |
 
 With `--ollama`, `general` runs as `analysis` with the original prompts and no web access
@@ -263,7 +263,7 @@ and records `requested_mode` in the report.
 
 ### Deliberation console
 
-`--console` opens a live page on `127.0.0.1` drawn after the MAGI screen in the series:
+Every run opens a live page on `127.0.0.1` drawn after the MAGI screen in the series:
 BALTHASAR·2 above, CASPER·3 and MELCHIOR·1 below, joined by data links, with the appeal
 (提訴) and resolution (決議) panels on either side.
 
@@ -280,10 +280,15 @@ BALTHASAR·2 above, CASPER·3 and MELCHIOR·1 below, joined by data links, with 
 
 The run also writes `magi-console.html` into the output directory. It is the same page
 with the whole run embedded, and it replays the deliberation without a server, so you can
-open it later or on another machine. `MAGI_CONSOLE=1` turns the console on for every run,
+open it later or on another machine.
+
+The console is on by default. `--no-console` turns it off for one run and
+`MAGI_CONSOLE=0` turns it off for every run. When a `CI` variable is set (as CI services
+do), it stays off unless `MAGI_CONSOLE=1` or `--console` asks for it.
 `MAGI_CONSOLE_NO_BROWSER=1` serves the page without opening a browser, and
 `MAGI_CONSOLE_PORT` fixes the port. The console only displays the run: if it cannot
-start, the run continues without it.
+start, the run continues without it, and when no page is open the run does not wait
+for one.
 
 ---
 

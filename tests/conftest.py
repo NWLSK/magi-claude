@@ -28,3 +28,14 @@ def seeded_agents_dir(tmp_path):
     for prompt in _AGENTS_DIR.glob("*.md"):
         shutil.copy(prompt, tmp_path / prompt.name)
     return tmp_path
+
+
+@pytest.fixture(autouse=True)
+def no_deliberation_console(monkeypatch):
+    """Keep the deliberation console (on by default) out of the test run.
+
+    Tests that call ``main()`` would otherwise start a localhost server and open a
+    browser on the developer's machine. The console's own tests set the variable
+    themselves.
+    """
+    monkeypatch.setenv("MAGI_CONSOLE", "0")

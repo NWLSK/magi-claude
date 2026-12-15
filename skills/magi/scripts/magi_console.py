@@ -52,16 +52,31 @@ _MAX_FINDINGS: int = 6
 #: Longest text sent to the page for one summary or title.
 _MAX_TEXT: int = 400
 
-#: Environment switches. ``MAGI_CONSOLE=1`` turns the console on without the flag;
+#: Environment switches. The console is on by default; ``MAGI_CONSOLE=0`` turns it off,
+#: and so does a ``CI`` variable unless ``MAGI_CONSOLE=1`` says otherwise.
 #: ``MAGI_CONSOLE_NO_BROWSER=1`` keeps the server but does not open a browser.
 ENV_ENABLE: str = "MAGI_CONSOLE"
 ENV_NO_BROWSER: str = "MAGI_CONSOLE_NO_BROWSER"
 ENV_PORT: str = "MAGI_CONSOLE_PORT"
 
 
+_TRUE: frozenset[str] = frozenset({"1", "true", "yes", "on"})
+_FALSE: frozenset[str] = frozenset({"0", "false", "no", "off"})
+
+
 def env_enabled() -> bool:
-    """Return True when ``MAGI_CONSOLE`` asks for the console."""
-    return os.environ.get(ENV_ENABLE, "").strip().lower() in {"1", "true", "yes", "on"}
+    """Return whether the console is on when no flag says otherwise.
+
+    On by default. ``MAGI_CONSOLE`` decides when it is set to a yes or no value;
+    otherwise a ``CI`` variable (set by CI services) turns it off, since no one is
+    there to watch.
+    """
+    value = os.environ.get(ENV_ENABLE, "").strip().lower()
+    if value in _TRUE:
+        return True
+    if value in _FALSE:
+        return False
+    return os.environ.get("CI", "").strip().lower() in _FALSE | {""}
 
 
 def _clip(value: Any, limit: int = _MAX_TEXT) -> str:
@@ -189,6 +204,7 @@ class MagiConsole:
         self._server: ThreadingHTTPServer | None = None
         self._thread: threading.Thread | None = None
         self._linger = linger
+        self._viewers = 0
         self.url: str | None = None
         if open_browser is None:
             open_browser = os.environ.get(ENV_NO_BROWSER, "").strip() == ""
@@ -301,6 +317,8 @@ class MagiConsole:
             handler.send_header("Content-Type", "text/event-stream; charset=utf-8")
             handler.send_header("Cache-Control", "no-store")
             handler.end_headers()
+            with self._cond:
+                self._viewers += 1
             # One stream per connection: when the console closes, so does the socket.
             handler.close_connection = True
             sent = 0
@@ -347,7 +365,9 @@ class MagiConsole:
             self._cond.notify_all()
         if self._server is not None:
             try:
-                if self._linger > 0:
+                # Wait only when a page is watching, so it receives the verdict;
+                # a run nobody opened does not pay for the delay.
+                if self._linger > 0 and self._viewers:
                     time.sleep(self._linger)
                 self._server.shutdown()
                 self._server.server_close()
