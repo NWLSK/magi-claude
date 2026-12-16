@@ -178,7 +178,7 @@ wheels = [
 
 [[package]]
 name = "magi"
-version = "7.1.1"
+version = "7.2.0"
 source = { virtual = "." }
 
 [package.dev-dependencies]
