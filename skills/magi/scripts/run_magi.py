@@ -416,6 +416,15 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         help="Run the mages with no web access, whatever the mode.",
     )
     parser.add_argument(
+        "--brief",
+        help=(
+            "What is already known about the person, as a file path or inline text: "
+            "facts from the conversation the mages cannot see (their language, location, "
+            "skills, constraints, decisions already made). It travels inside the context, "
+            "ahead of the request, under a heading that tells the mages to take it as true."
+        ),
+    )
+    parser.add_argument(
         "--require",
         choices=VALID_REQUIREMENTS,
         default=REQUIRE_MAJORITY,
@@ -675,6 +684,29 @@ def _build_retry_prompt(
     cause = retry_feedback_cause(error)
     feedback = FEEDBACK_TEMPLATES[cause].format(error=detail)
     return f"{original_prompt}\n\n{feedback}"
+
+
+#: Heading of the brief inside the context. The general-mode prompts name it.
+BRIEF_HEADING = "KNOWN ABOUT THE PERSON (from the orchestrator, based on what the person has said; take it as true):"
+REQUEST_HEADING = "THE REQUEST:"
+
+
+def with_brief(content: str, brief: str) -> str:
+    """Put the orchestrator's brief ahead of the request, under fixed headings.
+
+    The brief rides INSIDE the user context, so the four-line prompt envelope
+    (and its nonce delimiters) is unchanged on both transports.
+
+    Args:
+        content: The request as it will be sent.
+        brief: What is already known about the person; blank means no brief.
+
+    Returns:
+        *content* unchanged when the brief is blank, else the two sections.
+    """
+    if not brief.strip():
+        return content
+    return f"{BRIEF_HEADING}\n{brief.strip()}\n\n{REQUEST_HEADING}\n{content}"
 
 
 def _load_input_content(input_arg: str) -> tuple[str, str]:
@@ -1994,6 +2026,7 @@ def _start_console(args: argparse.Namespace, input_chars: int) -> MagiConsole | 
                 "model": "ollama" if getattr(args, "ollama", False) else (args.model or ""),
                 "input_chars": input_chars,
                 "code": code,
+                "brief": bool(getattr(args, "brief", None)),
             },
         )
         return console if console.start() else None
@@ -2331,6 +2364,11 @@ def main() -> None:
         diff=review_diff,
     )
 
+    brief = ""
+    if getattr(args, "brief", None):
+        brief, _ = _load_input_content(args.brief)
+        input_content = with_brief(input_content, brief)
+
     try:
         prompt = build_user_prompt(args.mode, input_content)
     except InvalidInputError as exc:
@@ -2398,6 +2436,9 @@ def main() -> None:
     print("+==================================================+")
     print(f"|  Mode: {args.mode}")
     print(f"|  Input: {input_label}")
+    if brief.strip():
+        facts = sum(1 for line in brief.splitlines() if line.strip())
+        print(f"|  Brief: {facts} line(s) of known facts about the person")
     if enrich_note is not None:
         print(f"|  Context: {enrich_note}")
     if args.ollama:

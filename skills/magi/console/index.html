@@ -43,7 +43,7 @@
   .unit.has-verdict { cursor: pointer; }
   .unit.has-verdict:hover .frame { stroke: #fff; }
 
-  @keyframes breathe { 0%,100% { fill-opacity: .35; } 50% { fill-opacity: .85; } }
+  @keyframes breathe { 0%,100% { fill-opacity: .2; } 50% { fill-opacity: .45; } }
   @keyframes blink   { 0% { fill-opacity: 1; } 100% { fill-opacity: .3; } }
   @keyframes flash   { 0%,100% { opacity: 1; } 50% { opacity: .15; } }
   .flash { animation: flash .9s steps(2) infinite; }
@@ -61,10 +61,9 @@
   .link.isolated .core { stroke: #3a1c04; }
 
   /* hex cells inside the units: they light up with the mage's real activity */
-  .cell { fill: #fff; fill-opacity: 0; stroke: #000; stroke-opacity: .16; stroke-width: 1;
-          transition: fill-opacity 1.1s ease-out; }
+  /* lit frame by frame from the activity simulation (fill-opacity set inline) */
+  .cell { fill: #fff; fill-opacity: 0; stroke: #000; stroke-opacity: .16; stroke-width: 1; }
   .unit.pending .cell { stroke: var(--org); stroke-opacity: .12; }
-  .cell.lit { fill-opacity: .6; transition: none; }
   .act { font-size: 15px; }
 
   /* conduits: each unit hands its vote to the MAGI seal during the tally */
@@ -265,7 +264,7 @@ const ACT_TEXT = {
   tool: d => `◆ ${d || "TOOL"}`,
   tool_result: () => "受信  TOOL RESULT",
 };
-const ACT_COLOR = { think: "#ffe7c2", write: "#ffffff", tool: "#59d6ff", tool_result: "#39f0a0" };
+const ACT_COLOR = { think: "#ffd9a0", write: "#ffffff", tool: "#2fd0ff", tool_result: "#39f0a0" };
 const TALLY_MS = 2600;
 for (const a of Object.keys(UNITS)) S.state[a] = "pending";
 
@@ -372,9 +371,14 @@ for (const [name, U] of Object.entries(UNITS)) {
       const hex = [0, 1, 2, 3, 4, 5].map(k => [cx0 + R * Math.cos(Math.PI / 3 * k - Math.PI / 2),
                                                cy0 + R * Math.sin(Math.PI / 3 * k - Math.PI / 2)]);
       if (!hex.every(([hx, hy]) => insidePoly(U.poly, hx, hy))) continue;
-      U.cells.push({ x: cx0, y: cy0, n: el("polygon", { class: "cell", points: pts(hex) }, cells) });
+      U.cells.push({ x: cx0, y: cy0, n: el("polygon", { class: "cell", points: pts(hex) }, cells),
+                     e: 0, shown: 0, color: "#fff" });
     }
   }
+  // neighbours (touching cells) for the walker and the glow that spreads around it
+  for (const c of U.cells)
+    c.nb = U.cells.filter(o => o !== c && Math.hypot(o.x - c.x, o.y - c.y) < HW * 1.1);
+  U.fx = { walker: null, until: 0, mode: "think", step: 0, tools: [] };
   const scan = el("rect", { class: "scan", x: x0, y: y0, width: x1 - x0, height: 46,
                             "clip-path": `url(#${clipId})` }, g);
   el("animate", { attributeName: "y", from: y0 - 46, to: y1, dur: "1.4s", repeatCount: "indefinite" }, scan);
@@ -559,8 +563,13 @@ function render() {
 }
 
 // ---------------------------------------------------------------- per-frame animation
+let lastFrame = performance.now();
 function tick() {
   const now = eventNow();
+  const pnow = performance.now(), dt = Math.min(0.1, (pnow - lastFrame) / 1000);
+  lastFrame = pnow;
+  for (const [a, U] of Object.entries(UNITS))
+    fxStep(U, pnow, dt, ["running", "retrying", "rotating"].includes(S.state[a]));
   for (const [a, U] of Object.entries(UNITS)) {
     const st = S.start[a];
     if (st == null) { U.timer.textContent = ""; continue; }
@@ -571,18 +580,79 @@ function tick() {
 }
 
 // ---------------------------------------------------------------- activity
-// Light a cluster of hex cells in a unit: a small one for thinking/writing, a
-// larger one for a tool call. Cells fade out on their own (CSS transition).
-function lightCells(a, kind) {
+// The hex cells are a small simulation, advanced every frame, so the work reads
+// as a process rather than a flash:
+//  - thinking: a light wanders from cell to cell, leaving a slowly fading trail;
+//  - writing: a light sweeps the cells row by row, like a typewriter;
+//  - a tool call: a cyan cluster grows outwards and pulses for as long as the
+//    tool really runs; when its result arrives it turns green and fades.
+// Each think/write event keeps the walker going for a while; it stops on its own
+// when the events stop.
+const FX = { walkHold: 1800, thinkStep: 170, writeStep: 75, decay: 2.2, grow: 70, toolMax: 30000 };
+function energize(c, e, color) {
+  if (e >= c.e) { c.e = e; c.color = color; }
+}
+function fxEvent(a, kind) {
   const U = UNITS[a]; if (!U || !U.cells.length) return;
-  const seed = U.cells[Math.floor(Math.random() * U.cells.length)];
-  const radius = kind === "tool" ? 70 : kind === "tool_result" ? 50 : 30;
-  const color = ACT_COLOR[kind] || "#fff";
+  const fx = U.fx, now = performance.now();
+  if (kind === "think" || kind === "write") {
+    if (!fx.walker || fx.mode !== kind) {
+      fx.walker = kind === "write" ? U.cells[0] : U.cells[Math.floor(Math.random() * U.cells.length)];
+      fx.mode = kind;
+    }
+    fx.until = now + FX.walkHold;
+  } else if (kind === "tool") {
+    const seed = U.cells[Math.floor(Math.random() * U.cells.length)];
+    const ring = U.cells.filter(c => Math.hypot(c.x - seed.x, c.y - seed.y) < 62)
+      .sort((p, q) => Math.hypot(p.x - seed.x, p.y - seed.y) - Math.hypot(q.x - seed.x, q.y - seed.y));
+    fx.tools.push({ cells: ring, start: now, done: 0, phase: Math.random() * 6 });
+  } else if (kind === "tool_result") {
+    const t = fx.tools.find(x => !x.done);
+    if (t) t.done = now;
+    else fxEvent(a, "tool"), fx.tools[fx.tools.length - 1].done = now;
+  }
+}
+function fxStep(U, now, dt, working) {
+  const fx = U.fx;
+  // the walker
+  if (working && fx.walker && now < fx.until) {
+    const step = fx.mode === "write" ? FX.writeStep : FX.thinkStep;
+    fx.step += dt * 1000;
+    while (fx.step >= step) {
+      fx.step -= step;
+      if (fx.mode === "write") {
+        const i = U.cells.indexOf(fx.walker);
+        fx.walker = U.cells[(i + 1) % U.cells.length];
+      } else {
+        const options = fx.walker.nb.filter(c => c !== fx.prev);
+        fx.prev = fx.walker;
+        fx.walker = options[Math.floor(Math.random() * options.length)] || fx.walker;
+      }
+      const color = ACT_COLOR[fx.mode];
+      energize(fx.walker, 1, color);
+      for (const n of fx.walker.nb) energize(n, 0.3, color);
+    }
+  }
+  // tool clusters: grow, pulse while in flight, turn green when answered
+  fx.tools = fx.tools.filter(t => {
+    if (!working && !t.done) t.done = now;
+    if (!t.done && now - t.start > FX.toolMax) t.done = now;
+    const grown = Math.min(t.cells.length, Math.floor((now - t.start) / FX.grow) + 1);
+    if (t.done) {
+      if (!t.flashed) { t.cells.slice(0, grown).forEach(c => energize(c, 1, ACT_COLOR.tool_result)); t.flashed = true; }
+      return false;
+    }
+    const pulse = 0.55 + 0.3 * Math.sin((now - t.start) / 260 + t.phase);
+    t.cells.slice(0, grown).forEach(c => { c.e = Math.max(c.e, pulse); c.color = ACT_COLOR.tool; });
+    return true;
+  });
+  // fade and draw
+  const k = Math.exp(-dt / FX.decay);
   for (const c of U.cells) {
-    if (Math.hypot(c.x - seed.x, c.y - seed.y) > radius || Math.random() < 0.25) continue;
-    c.n.style.fill = color;
-    c.n.classList.add("lit");
-    setTimeout(() => c.n.classList.remove("lit"), 90);
+    if (c.e < 0.004 && c.shown === 0) continue;
+    c.e *= k;
+    const op = c.e < 0.004 ? 0 : Math.round(c.e * 85) / 100;
+    if (op !== c.shown) { c.n.style.fillOpacity = op; c.n.style.fill = c.color; c.shown = op; }
   }
 }
 
@@ -665,12 +735,13 @@ function apply(ev) {
       const a = ev.agent, cur = S.act[a] || { tools: 0 };
       if (ev.kind === "tool") cur.tools += 1;
       // a tool call stays on the status line for a moment, over the thinking
-      const toolShown = cur.kind === "tool" && performance.now() - (cur.at || 0) < 2500;
+      const inFlight = UNITS[a] && UNITS[a].fx.tools.some(t => !t.done);
+      const toolShown = cur.kind === "tool" && (inFlight || performance.now() - (cur.at || 0) < 2500);
       if (!(toolShown && (ev.kind === "think" || ev.kind === "write"))) {
         cur.kind = ev.kind; cur.detail = ev.detail; cur.at = performance.now();
       }
       S.act[a] = cur;
-      lightCells(a, ev.kind);
+      fxEvent(a, ev.kind);
       if (ev.kind === "tool") log(`${tag(a).padEnd(12)} >> 道具  TOOL CALL: ${ev.detail || "?"}`);
       renderUnit(a);
       return;                                      // cheap path: only this unit changes

@@ -48,6 +48,12 @@ Pass a file path, or the request as quoted text. In `general` mode pass the user
 request in full, with any context they gave that the mages need; they see nothing else
 from this conversation.
 
+**Brief the mages.** They cannot ask you questions while they work. Before launching,
+write what you know about the person that could change the answer (from this
+conversation, memory, their profile: languages, country, job, skills, budget, choices
+already made) as short factual lines, and pass them with `--brief "<lines>"`. Invent
+nothing. If the answer hinges on a fact you lack, ask the user one short question first.
+
 | Option | Use |
 |--------|-----|
 | `--model opus\|sonnet\|haiku` | Default `opus`. Change only if the user names a model: with the selector, a model in parentheses after MAGI ("call the MAGI (sonnet)", "MAGI (haiku)"), or in words ("use sonnet"). Never pick a cheaper model on your own. An unsupported model: say which are valid and use `opus`. |
@@ -141,6 +147,9 @@ the request deserves. Build it from the three council answers:
 - If the consensus is a HOLD or a VETO, say that the council did not clear this and what
   would have to change.
 - Where the mages contradict each other on a fact, say so instead of picking one silently.
+- Check the findings against what you know about the person. Set aside any finding that
+  rests on a false assumption, and say so. If such findings drive the verdict, offer to
+  re-run with a corrected brief.
 
 If the user later asks what a particular mage said, quote its council answer from the
 script output or from `magi-report.json`.

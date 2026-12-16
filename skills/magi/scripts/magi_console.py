@@ -523,19 +523,28 @@ def run_demo(
     console.log("DEMO RUN — SIMULATED DATA, NO AGENTS LAUNCHED", "warn")
     rng = random.Random(7)
     working: set[str] = set()
+    tool_due: dict[str, int] = {}
     votes = {a["agent"]: a for a in _DEMO_REPORT["agents"]}
     for delay, agent, state in _DEMO_PLAN:
         # simulated work while the mages that are running think, write and call tools
         for _ in range(max(1, round(delay / 0.15))):
             time.sleep(0.15 / speed)
             for busy in sorted(working):
+                if busy in tool_due:
+                    # a tool is running: it answers after its own run time
+                    tool_due[busy] -= 1
+                    if tool_due[busy] <= 0:
+                        del tool_due[busy]
+                        console.activity(busy, "tool_result")
+                    continue
                 roll = rng.random()
-                if roll < 0.05:
+                if roll < 0.04:
                     console.activity(busy, "tool", rng.choice(["WebSearch", "WebFetch"]))
-                elif roll < 0.08:
-                    console.activity(busy, "tool_result")
-                elif roll < 0.55:
-                    console.activity(busy, rng.choice(["think", "think", "write"]))
+                    tool_due[busy] = rng.randint(8, 22)
+                else:
+                    # long stretches of thinking, then writing
+                    phase = "write" if rng.random() < 0.3 else "think"
+                    console.activity(busy, phase)
         console.state(agent, state)
         if state in ("running", "retrying"):
             working.add(agent)

@@ -257,6 +257,7 @@ python skills/magi/scripts/run_magi.py <mode> <file_or_text> [--model opus] [--t
 | `--model` | `opus` | LLM model for all agents (`opus`, `sonnet`, `haiku`) — Claude backend |
 | `--ollama` | off | Run the open-weight trio through **`magi-rs`** (one model per mage, from `.magi/magi.toml`) instead of `claude -p`. Mutually exclusive with `--model`. See [`docs/ollama-backend.md`](docs/ollama-backend.md) |
 | `--web` / `--no-web` | on in `general`, off elsewhere | Give the mages web search and page reading (and no other tool). Claude path only |
+| `--brief` | — | What is already known about the person (file or text): facts from the conversation the mages cannot see. Sent ahead of the request; the mages take it as true. See [Briefing the mages](#briefing-the-mages) |
 | `--require` | `majority` | `unanimous` holds anything short of three plain approves as `HOLD -- VETO`; for actions that cannot be undone |
 | `--ollama-init` | — | Initialise the project for `magi-rs` (`magi-rs init -w <cwd>`, creates `.magi/`) and exit |
 | `--timeout` | `900` / `16820` | Per-agent timeout in seconds (`900` on the Claude path; `16820` with `--ollama`, where it also sets each mage's per-attempt budget) |
@@ -268,6 +269,25 @@ With `--ollama`, `general` runs as `analysis` with the original prompts and no w
 (the open-weight executor knows only the three original modes); the run says so on stderr
 and records `requested_mode` in the report.
 
+### Briefing the mages
+
+The mages run as separate, headless processes. They see only the request, and they cannot
+stop to ask a question while they work: nobody could answer, because the conversation
+that launched them is waiting for the verdict. Without the facts, a mage fills the gap with
+an assumption, and a wrong one can carry a whole verdict (for example, treating the
+language of a country as a barrier for someone who is a native speaker).
+
+So the facts go in up front. Before a run, Claude writes what it already knows about you
+that could change the answer (from the conversation, its memory and your profile:
+languages, country, job, skills, budget, choices already made) and passes it with
+`--brief`. It travels ahead of the request under the heading `KNOWN ABOUT THE PERSON`, and
+the general-mode mages are told to take it as true. When an answer depends on something
+nobody stated, a mage must name that assumption and may not rate a finding that rests only
+on it above `warning`. If the answer hinges on a fact Claude does not have, it asks you
+one short question before launching. After the run, Claude checks the findings against
+what it knows about you, sets aside any that rest on a false assumption, and offers to
+re-run with a corrected brief if those findings drove the verdict.
+
 ### Deliberation console
 
 Every run opens a live page on `127.0.0.1` drawn after the MAGI screen in the series:
@@ -276,10 +296,11 @@ BALTHASAR·2 above, CASPER·3 and MELCHIOR·1 below, joined by data links, with 
 
 - **Inside each unit:** its state (待機 standby, 審議中 deliberating, 再試行 retry, 回答
   answer received, 応答無 timeout, 障害 fault) and a run timer. While a mage works, the hex
-  cells inside its unit light up with what it is actually doing, read live from the
-  `claude` CLI's event stream: pale for thinking, white for writing, cyan for a tool call
-  (its name shows on the unit's status line, with a running count) and green when the tool
-  answers.
+  cells inside its unit show what it is actually doing, read live from the `claude` CLI's
+  event stream. While it thinks, a light wanders across the cells and leaves a fading
+  trail; while it writes, a light sweeps the cells row by row. A tool call grows a cyan
+  cluster that pulses for as long as the tool really runs, then turns green when the
+  result comes back. The tool's name shows on the unit's status line, with a running count.
 - **Votes, as they land:** each mage's vote shows the moment its answer is validated: its
   verdict (承認 approve in green, 条件付 conditional in amber, 否定 reject in red), its
   confidence and its findings by severity. Click a unit to read its summary and findings.
