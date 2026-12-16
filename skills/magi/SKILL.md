@@ -9,7 +9,8 @@ description: >
   consequences. This is the full council: it launches three separate agents. Trigger
   phrases: "MAGI", "ask the MAGI", "full MAGI", "three perspectives",
   "multi-perspective analysis", "MAGI review". A model in parentheses picks the mages'
-  model: "call the MAGI (sonnet)", "MAGI (haiku)". A plain "MAGI" means this skill; only
+  model: "call the MAGI (sonnet)", "MAGI (haiku)"; "(brief)" also sends them what you
+  know about the person: "call the MAGI (sonnet, brief)". A plain "MAGI" means this skill; only
   "MAGI lite" or "quick MAGI" belongs to the separate magi-lite skill. NOT for trivial
   questions or anything with one obvious answer.
 ---
@@ -48,11 +49,11 @@ Pass a file path, or the request as quoted text. In `general` mode pass the user
 request in full, with any context they gave that the mages need; they see nothing else
 from this conversation.
 
-**Brief the mages.** They cannot ask you questions while they work. Before launching,
-write what you know about the person that could change the answer (from this
-conversation, memory, their profile: languages, country, job, skills, budget, choices
-already made) as short factual lines, and pass them with `--brief "<lines>"`. Invent
-nothing. If the answer hinges on a fact you lack, ask the user one short question first.
+**Brief only on request.** Pass `--brief "<lines>"` only when the user asks for it:
+"(brief)" after MAGI, "brief the MAGI", or facts they tell you to pass on. Put in it what
+they asked for; for a plain "(brief)", what you know about them that could change the
+answer (languages, country, job, skills, budget, choices made), as short factual lines.
+Invent nothing. Without such a request, send no brief.
 
 | Option | Use |
 |--------|-----|
@@ -149,7 +150,7 @@ the request deserves. Build it from the three council answers:
 - Where the mages contradict each other on a fact, say so instead of picking one silently.
 - Check the findings against what you know about the person. Set aside any finding that
   rests on a false assumption, and say so. If such findings drive the verdict, offer to
-  re-run with a corrected brief.
+  re-run with a brief that corrects it.
 
 If the user later asks what a particular mage said, quote its council answer from the
 script output or from `magi-report.json`.

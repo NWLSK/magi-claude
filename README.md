@@ -257,7 +257,7 @@ python skills/magi/scripts/run_magi.py <mode> <file_or_text> [--model opus] [--t
 | `--model` | `opus` | LLM model for all agents (`opus`, `sonnet`, `haiku`) — Claude backend |
 | `--ollama` | off | Run the open-weight trio through **`magi-rs`** (one model per mage, from `.magi/magi.toml`) instead of `claude -p`. Mutually exclusive with `--model`. See [`docs/ollama-backend.md`](docs/ollama-backend.md) |
 | `--web` / `--no-web` | on in `general`, off elsewhere | Give the mages web search and page reading (and no other tool). Claude path only |
-| `--brief` | — | What is already known about the person (file or text): facts from the conversation the mages cannot see. Sent ahead of the request; the mages take it as true. See [Briefing the mages](#briefing-the-mages) |
+| `--brief` | — | What is already known about the person (file or text), sent only when you ask for it. Travels ahead of the request; the mages take it as true. See [Briefing the mages](#briefing-the-mages) |
 | `--require` | `majority` | `unanimous` holds anything short of three plain approves as `HOLD -- VETO`; for actions that cannot be undone |
 | `--ollama-init` | — | Initialise the project for `magi-rs` (`magi-rs init -w <cwd>`, creates `.magi/`) and exit |
 | `--timeout` | `900` / `16820` | Per-agent timeout in seconds (`900` on the Claude path; `16820` with `--ollama`, where it also sets each mage's per-attempt budget) |
@@ -277,16 +277,20 @@ that launched them is waiting for the verdict. Without the facts, a mage fills t
 an assumption, and a wrong one can carry a whole verdict (for example, treating the
 language of a country as a barrier for someone who is a native speaker).
 
-So the facts go in up front. Before a run, Claude writes what it already knows about you
-that could change the answer (from the conversation, its memory and your profile:
-languages, country, job, skills, budget, choices already made) and passes it with
-`--brief`. It travels ahead of the request under the heading `KNOWN ABOUT THE PERSON`, and
-the general-mode mages are told to take it as true. When an answer depends on something
-nobody stated, a mage must name that assumption and may not rate a finding that rests only
-on it above `warning`. If the answer hinges on a fact Claude does not have, it asks you
-one short question before launching. After the run, Claude checks the findings against
-what it knows about you, sets aside any that rest on a false assumption, and offers to
-re-run with a corrected brief if those findings drove the verdict.
+So the facts can go in up front, when you ask for it. A brief is sent only on request:
+add `(brief)` after MAGI (`call the MAGI (brief)`, or `call the MAGI (sonnet, brief)` with
+a model), say "brief the MAGI", or tell Claude which facts to pass on. For a plain
+`(brief)`, Claude writes what it already knows about you that could change the answer
+(languages, country, job, skills, budget, choices already made); otherwise it sends what
+you named. Without a request, no brief is sent. The brief travels ahead of the request
+under the heading `KNOWN ABOUT THE PERSON`, and the general-mode mages are told to take it
+as true.
+
+Either way, when an answer depends on something nobody stated, a mage must name that
+assumption and may not rate a finding that rests only on it above `warning`. After the
+run, Claude checks the findings against what it knows about you, sets aside any that rest
+on a false assumption, and offers to re-run with a brief that corrects it if those
+findings drove the verdict.
 
 ### Deliberation console
 

@@ -74,7 +74,11 @@ class TestPromptsAndSkill:
             assert "Take those\nfacts as true" in text or "Take those facts as true" in text
             assert "above `warning`" in text
 
-    def test_the_skill_tells_claude_to_brief_and_to_check(self) -> None:
+    def test_the_skill_sends_a_brief_only_on_request(self) -> None:
         text = (REPO / "skills" / "magi" / "SKILL.md").read_text(encoding="utf-8")
-        assert '--brief "<lines>"' in text
+        description = text.split("---", 2)[1]
+        assert '"call the MAGI (sonnet, brief)"' in description
+        assert '--brief "<lines>"` only when the user asks for it' in text
+        assert "Without such a request, send no brief." in text
+        assert "ask the user one short question" not in text
         assert "rests on a false assumption" in text
