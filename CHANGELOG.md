@@ -9,6 +9,26 @@ Install and update through the marketplace: `/plugin marketplace add BolivarTech
 `/plugin install magi@bolivartech-plugins`, then `/plugin marketplace update` to pick up a new
 release.
 
+## [7.2.0] - 2026-12-16
+
+### Added
+
+- Live deliberation console: a local graphic page drawn after the MAGI screen in
+  Evangelion, with the three units, their states, the links between them, the vote and a
+  findings list. It opens by default; `--no-console` or `MAGI_CONSOLE=0` turns it off, and
+  CI runs keep it off unless `--console` or `MAGI_CONSOLE=1` asks for it. Each run also
+  writes `magi-console.html`, a replay, into the output directory.
+- The console shows the mages' real work: hex cells light up with thinking, writing and
+  tool calls, read from `claude -p --output-format stream-json`, and each vote appears as
+  soon as its answer is validated.
+- `magi_console.py --demo` plays a simulated council, to check the console at no cost.
+- "Call the MAGI (sonnet)" picks the mages' model. Opus stays the default.
+
+### Fixed
+
+- Console layout: links meet the units' cut corners square on, and all text stays inside its
+  unit or column.
+
 ## [7.1.1] - 2026-11-13
 
 ### Fixed
